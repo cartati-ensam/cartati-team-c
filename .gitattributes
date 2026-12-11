@@ -1,0 +1,11 @@
+# Same line endings for everyone (Windows, Linux CI, Docker): LF in the repo.
+* text=auto eol=lf
+# Windows scripts keep CRLF
+*.cmd text eol=crlf
+*.bat text eol=crlf
+# Binary files: never touched
+*.jar binary
+*.pdf binary
+*.png binary
+*.jpg binary
+*.ico binary

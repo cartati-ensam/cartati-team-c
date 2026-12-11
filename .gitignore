@@ -1,0 +1,31 @@
+# Build
+target/
+!.mvn/wrapper/maven-wrapper.jar
+build/
+dist/
+out/
+
+# IDE
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.DS_Store
+
+# Node / Angular / Ionic
+node_modules/
+.angular/
+www/
+android/app/build/
+ios/App/Pods/
+
+# Env & secrets — never commit
+.env
+*.env
+!.env.example
+*.pem
+*.key
+
+# Logs
+*.log
+logs/

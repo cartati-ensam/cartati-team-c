@@ -1,0 +1,3 @@
+-- card-service: baseline migration. Add V2__..., V3__... — never edit a migration once merged.
+-- Money columns: BIGINT (cents) or NUMERIC(19,2). Never FLOAT/DOUBLE.
+-- Idempotency: UNIQUE constraint on transaction_id in every table keyed by a payment.

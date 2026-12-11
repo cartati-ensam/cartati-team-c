@@ -1,0 +1,21 @@
+{
+  "fileId": "CLR-20270115-001",
+  "businessDate": "2027-01-15",
+  "generatedAt": "2027-01-15T23:30:00Z",
+  "currency": "MAD",
+  "transactions": [
+    {
+      "transactionId": "7b6f9a0e-2c1d-4e8b-9a77-1f0c5d2e3a44",
+      "maskedPan": "4970********1234",
+      "amountMinor": 15050,
+      "status": "CAPTUREE",
+      "authorizationCode": "A1B2C3",
+      "acquirerId": "ACQ01",
+      "issuerId": "ISS01"
+    }
+  ],
+  "totals": {
+    "count": 1,
+    "amountMinor": 15050
+  }
+}
