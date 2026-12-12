@@ -31,7 +31,7 @@ jobs:
           java-version: "21"
           cache: maven
       - name: Build, unit + integration tests (Testcontainers)
-        run: mvn -B -pl services/issuer-auth-service -am verify
+        run: ./mvnw -B -pl services/issuer-auth-service -am verify
       # - name: Contract tests  (add in Sprint 0 — a failure blocks the merge)
 
   image:
