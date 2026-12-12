@@ -22,6 +22,15 @@ spring:
     serialization:
       write-dates-as-timestamps: false   # ISO 8601
 
+cartati:
+  card:
+    bin: ${CARD_BIN:497010}               # first 6 digits: the switch routes this BIN to our issuer
+    validity-years: 3
+    # Secrets: environment variables only, never a value in git.
+    # Generate one: openssl rand -base64 32
+    pan-encryption-key: ${CARD_PAN_KEY:}  # AES-256 key that encrypts the card number
+    hmac-key: ${CARD_HMAC_KEY:}           # HMAC key for pan_hash and cvv_hmac
+
 eureka:
   client:
     service-url:

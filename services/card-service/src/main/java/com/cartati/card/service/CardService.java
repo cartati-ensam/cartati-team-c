@@ -1,0 +1,100 @@
+package com.cartati.card.service;
+
+import java.time.Clock;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import com.cartati.card.config.CardProperties;
+import com.cartati.card.domain.Card;
+import com.cartati.card.domain.CardStatus;
+import com.cartati.card.domain.CardStatusHistory;
+import com.cartati.card.domain.ProductType;
+import com.cartati.card.dto.CardResponse;
+import com.cartati.card.dto.IssuedCardResponse;
+import com.cartati.card.exception.CardHolderNotFoundException;
+import com.cartati.card.exception.CardNotFoundException;
+import com.cartati.card.repository.CardHolderRepository;
+import com.cartati.card.repository.CardRepository;
+import com.cartati.card.repository.CardStatusHistoryRepository;
+
+@Service
+public class CardService {
+
+    private static final Logger log = LoggerFactory.getLogger(CardService.class);
+    private static final int MAX_NUMBER_ATTEMPTS = 5;
+    static final String SYSTEM_ACTOR = "SYSTEM";   // replaced by the user from the JWT once the gateway sets it
+
+    private final CardRepository cards;
+    private final CardHolderRepository holders;
+    private final CardStatusHistoryRepository history;
+    private final CardNumberGenerator generator;
+    private final CardCrypto crypto;
+    private final CardProperties properties;
+    private final Clock clock;
+
+    @SuppressWarnings("java:S107")
+    public CardService(CardRepository cards, CardHolderRepository holders, CardStatusHistoryRepository history,
+                       CardNumberGenerator generator, CardCrypto crypto, CardProperties properties, Clock clock) {
+        this.cards = cards;
+        this.holders = holders;
+        this.history = history;
+        this.generator = generator;
+        this.crypto = crypto;
+        this.properties = properties;
+        this.clock = clock;
+    }
+
+    /**
+     * Issues a CLASSIC card: Luhn-valid number on our BIN, random CVV, expiry in N years.
+     * The card and its first history row are saved in one transaction.
+     * The returned number and CVV are the only clear copies: they are never stored or logged.
+     */
+    @Transactional
+    public IssuedCardResponse issue(UUID holderId, UUID accountId) {
+        if (!holders.existsById(holderId)) {
+            throw new CardHolderNotFoundException(holderId);
+        }
+        String pan = newUniquePan();
+        String cvv = generator.generateCvv();
+        YearMonth expiry = YearMonth.now(clock.withZone(ZoneOffset.UTC)).plusYears(properties.validityYears());
+
+        Card card = cards.save(new Card(holderId, ProductType.CLASSIC, crypto.encryptPan(pan),
+                CardNumberGenerator.mask(pan), crypto.panHash(pan), crypto.cvvHmac(pan, cvv),
+                expiry.getMonthValue(), expiry.getYear(), accountId, clock.instant()));
+        history.save(new CardStatusHistory(card.getId(), null, CardStatus.ACTIVE, SYSTEM_ACTOR, clock.instant()));
+
+        log.info("Carte émise id={} pan={} porteur={}", card.getId(), card.getPanMasked(), holderId);
+        return new IssuedCardResponse(CardResponse.from(card), pan, cvv);
+    }
+
+    @Transactional(readOnly = true)
+    public Card get(UUID id) {
+        return cards.findById(id).orElseThrow(() -> new CardNotFoundException(id));
+    }
+
+    @Transactional(readOnly = true)
+    public List<Card> listForHolder(UUID holderId) {
+        if (!holders.existsById(holderId)) {
+            throw new CardHolderNotFoundException(holderId);
+        }
+        return cards.findByHolderIdOrderByCreatedAtDesc(holderId);
+    }
+
+    /** A random number can collide with an existing card: try again (pan_hash is UNIQUE anyway). */
+    private String newUniquePan() {
+        for (int attempt = 0; attempt < MAX_NUMBER_ATTEMPTS; attempt++) {
+            String pan = generator.generatePan(properties.bin());
+            if (!cards.existsByPanHash(crypto.panHash(pan))) {
+                return pan;
+            }
+        }
+        throw new IllegalStateException("could not generate a free card number");
+    }
+}
