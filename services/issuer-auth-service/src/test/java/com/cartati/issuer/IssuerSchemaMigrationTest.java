@@ -1,0 +1,231 @@
+package com.cartati.issuer;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.util.List;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.annotation.Transactional;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+/**
+ * Checks the Flyway V2 migration of issuer_db on a real PostgreSQL (CFL-36):
+ * every table exists and the constraints that protect the money really work.
+ * Each test runs in a transaction that is rolled back, so tests don't see each other's rows.
+ */
+@SpringBootTest(properties = {
+        "eureka.client.enabled=false",
+        "management.tracing.enabled=false"
+})
+@Testcontainers
+@Transactional
+class IssuerSchemaMigrationTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    @Test
+    void v2_is_applied() {
+        Integer applied = jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '2' AND success", Integer.class);
+        assertThat(applied).isEqualTo(1);
+    }
+
+    @Test
+    void all_tables_exist() {
+        List<String> tables = jdbc.queryForList(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'", String.class);
+        assertThat(tables).contains(
+                "accounts", "authorizations", "ledger_entries", "otp_challenges", "daily_spend",
+                "topups", "card_snapshots", "processed_events", "outbox_events");
+    }
+
+    @Test
+    void a_prepaid_account_cannot_go_below_zero() {
+        UUID account = insertAccount("PREPAID", 1_000L);
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE accounts SET balance_cents = -1 WHERE id = ?", account))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void the_same_transaction_is_authorized_once() {
+        UUID account = insertAccount("CHECKING", 100_000L);
+        UUID transactionId = UUID.randomUUID();
+        insertApproved(transactionId, account);
+
+        // the switch sends the same transactionId twice: the second insert must fail
+        assertThatThrownBy(() -> insertApproved(transactionId, account))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void the_same_debit_is_written_once_in_the_ledger() {
+        UUID account = insertAccount("CHECKING", 100_000L);
+        UUID transactionId = UUID.randomUUID();
+        insertLedger(account, transactionId, "DEBIT");
+
+        assertThatThrownBy(() -> insertLedger(account, transactionId, "DEBIT"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_debit_and_its_reversal_share_the_operation_id() {
+        UUID account = insertAccount("CHECKING", 100_000L);
+        UUID transactionId = UUID.randomUUID();
+        insertLedger(account, transactionId, "DEBIT");
+        insertLedger(account, transactionId, "REVERSAL");
+
+        Integer entries = jdbc.queryForObject(
+                "SELECT count(*) FROM ledger_entries WHERE operation_id = ?", Integer.class, transactionId);
+        assertThat(entries).isEqualTo(2);
+    }
+
+    @Test
+    void a_refusal_needs_a_refusal_code() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO authorizations (transaction_id, account_id, amount_cents, status)
+                VALUES (?, ?, 15000, 'REFUSEE')
+                """, UUID.randomUUID(), account))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void an_approved_payment_needs_its_authorization_code() {
+        UUID account = insertAccount("CHECKING", 100_000L);
+
+        // without the code, a duplicate request could not get the same answer back
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO authorizations (transaction_id, account_id, amount_cents, status)
+                VALUES (?, ?, 15000, 'AUTORISEE')
+                """, UUID.randomUUID(), account))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_full_card_number_cannot_be_stored() {
+        // pan_masked accepts only the masked form: a full PAN is refused
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO authorizations (transaction_id, amount_cents, pan_masked, status)
+                VALUES (?, 15000, '4970101234561234', 'OTP_REQUIRED')
+                """, UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_card_snapshot_keeps_the_event_sequence() {
+        UUID cardId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO card_snapshots (card_id, account_id, daily_limit_cents, monthly_limit_cents, sequence)
+                VALUES (?, ?, 500000, 2000000, 3)
+                """, cardId, UUID.randomUUID());
+
+        Long sequence = jdbc.queryForObject("SELECT sequence FROM card_snapshots WHERE card_id = ?", Long.class, cardId);
+        assertThat(sequence).isEqualTo(3L);
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE card_snapshots SET sequence = -1 WHERE card_id = ?", cardId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_reversal_can_arrive_before_its_authorization() {
+        UUID transactionId = UUID.randomUUID();
+        // the reversal is remembered without account nor amount...
+        jdbc.update("INSERT INTO authorizations (transaction_id, status) VALUES (?, 'ANNULEE')", transactionId);
+
+        // ...so the late authorization with the same transactionId cannot be inserted
+        UUID account = insertAccount("CHECKING", 100_000L);
+        assertThatThrownBy(() -> insertApproved(transactionId, account))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void an_otp_allows_at_most_three_attempts() {
+        UUID transactionId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO authorizations (transaction_id, amount_cents, status, otp_required)
+                VALUES (?, 15000, 'OTP_REQUIRED', TRUE)
+                """, transactionId);
+        UUID otp = jdbc.queryForObject("""
+                INSERT INTO otp_challenges (transaction_id, code_hash, expires_at)
+                VALUES (?, ?, now() + interval '5 minutes') RETURNING id
+                """, UUID.class, transactionId, "h".repeat(64));
+
+        jdbc.update("UPDATE otp_challenges SET attempts = 3 WHERE id = ?", otp);
+        assertThatThrownBy(() -> jdbc.update("UPDATE otp_challenges SET attempts = 4 WHERE id = ?", otp))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_ledger_amount_is_always_positive() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO ledger_entries (account_id, operation_id, entry_type, amount_cents)
+                VALUES (?, ?, 'TOPUP', -5)
+                """, account, UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void the_same_topup_is_credited_once() {
+        UUID account = insertAccount("PREPAID", 0L);
+        UUID card = UUID.randomUUID();
+        insertTopup(card, account, "topup-key-1");
+
+        assertThatThrownBy(() -> insertTopup(card, account, "topup-key-1"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void the_same_event_is_processed_once() {
+        UUID eventId = UUID.randomUUID();
+        jdbc.update("INSERT INTO processed_events (event_id) VALUES (?)", eventId);
+
+        // RabbitMQ delivers card.status.changed twice: the second insert must fail
+        assertThatThrownBy(() -> jdbc.update("INSERT INTO processed_events (event_id) VALUES (?)", eventId))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    private UUID insertAccount(String type, long balanceCents) {
+        return jdbc.queryForObject(
+                "INSERT INTO accounts (account_type, balance_cents) VALUES (?, ?) RETURNING id",
+                UUID.class, type, balanceCents);
+    }
+
+    private void insertApproved(UUID transactionId, UUID accountId) {
+        jdbc.update("""
+                INSERT INTO authorizations (transaction_id, account_id, card_id, amount_cents, currency,
+                                            merchant_id, pan_masked, status, authorization_code)
+                VALUES (?, ?, ?, 15000, 'MAD', 'M-001', '497010******1234', 'AUTORISEE', 'A1B2C3')
+                """, transactionId, accountId, UUID.randomUUID());
+    }
+
+    private void insertLedger(UUID accountId, UUID transactionId, String type) {
+        jdbc.update("""
+                INSERT INTO ledger_entries (account_id, transaction_id, operation_id, entry_type, amount_cents)
+                VALUES (?, ?, ?, ?, 15000)
+                """, accountId, transactionId, transactionId, type);
+    }
+
+    private void insertTopup(UUID cardId, UUID accountId, String key) {
+        jdbc.update(
+                "INSERT INTO topups (card_id, account_id, amount_cents, idempotency_key) VALUES (?, ?, 5000, ?)",
+                cardId, accountId, key);
+    }
+}
