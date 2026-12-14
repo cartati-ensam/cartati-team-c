@@ -45,6 +45,37 @@ class IssuerSchemaMigrationTest {
     }
 
     @Test
+    void v3_is_applied() {
+        Integer applied = jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '3' AND success", Integer.class);
+        assertThat(applied).isEqualTo(1);
+    }
+
+    @Test
+    void an_unknown_card_and_a_wrong_cvv_can_be_recorded() {
+        // CFL-74: card-service answers UNKNOWN_CARD / CVV_MISMATCH, the issuer stores the true reason
+        for (String code : List.of("CARTE_INCONNUE", "CVV_INVALIDE")) {
+            jdbc.update("""
+                    INSERT INTO authorizations (transaction_id, amount_cents, status, refusal_code)
+                    VALUES (?, 15000, 'REFUSEE', ?)
+                    """, UUID.randomUUID(), code);
+        }
+        Integer refused = jdbc.queryForObject(
+                "SELECT count(*) FROM authorizations WHERE refusal_code IN ('CARTE_INCONNUE', 'CVV_INVALIDE')",
+                Integer.class);
+        assertThat(refused).isEqualTo(2);
+    }
+
+    @Test
+    void a_refusal_code_outside_common_yaml_is_refused() {
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO authorizations (transaction_id, amount_cents, status, refusal_code)
+                VALUES (?, 15000, 'REFUSEE', 'CODE_INVENTE')
+                """, UUID.randomUUID()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
     void all_tables_exist() {
         List<String> tables = jdbc.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'", String.class);
