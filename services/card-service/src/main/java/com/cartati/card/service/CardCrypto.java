@@ -3,6 +3,7 @@ package com.cartati.card.service;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -81,6 +82,16 @@ public class CardCrypto {
 
     public String cvvHmac(String pan, String cvv) {
         return hmacHex("CVV|" + pan + "|" + cvv);
+    }
+
+    /**
+     * True when {@code cvv} is the CVV of card {@code pan}. Constant-time comparison, so the answer time
+     * gives no hint about how many characters matched.
+     */
+    public boolean cvvMatches(String pan, String cvv, String storedCvvHmac) {
+        byte[] computed = cvvHmac(pan, cvv).getBytes(StandardCharsets.US_ASCII);
+        byte[] stored = storedCvvHmac.getBytes(StandardCharsets.US_ASCII);
+        return MessageDigest.isEqual(computed, stored);
     }
 
     private String hmacHex(String value) {
