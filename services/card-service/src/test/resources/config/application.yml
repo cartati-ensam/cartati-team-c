@@ -3,3 +3,6 @@ cartati:
   card:
     pan-encryption-key: q0k3Yb8M4o0yUqQm8u3p6Xz2wN7cR1vT9sLhE5aKjDg=
     hmac-key: Zx4c8Vb2Nm6Qw1Er5Ty9Ui3Op7As0Df4Gh8Jk2Lz6Xc=
+  # No RabbitMQ in most tests: events stay in outbox_events. CardEventsIntegrationTest turns it on.
+  outbox:
+    enabled: false

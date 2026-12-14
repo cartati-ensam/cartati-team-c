@@ -17,6 +17,12 @@ spring:
       hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:cartati}
+    password: ${RABBITMQ_PASSWORD:change-me}
+    publisher-confirm-type: simple   # the outbox marks an event sent only once RabbitMQ confirmed it
   jackson:
     time-zone: UTC
     serialization:
@@ -30,6 +36,15 @@ cartati:
     # Generate one: openssl rand -base64 32
     pan-encryption-key: ${CARD_PAN_KEY:}  # AES-256 key that encrypts the card number
     hmac-key: ${CARD_HMAC_KEY:}           # HMAC key for pan_hash and cvv_hmac
+    limits:                               # cents (MAD x 100)
+      default-daily-minor: 500000         # 5 000 MAD/day, given to every new card
+      default-monthly-minor: 2000000      # 20 000 MAD/month
+      max-daily-minor: 5000000            # 50 000 MAD/day: highest limit a holder can set
+      max-monthly-minor: 20000000         # 200 000 MAD/month
+  outbox:
+    enabled: true                         # publishes outbox_events to RabbitMQ
+    poll-ms: 500
+    batch-size: 50
 
 eureka:
   client:
