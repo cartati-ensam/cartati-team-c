@@ -103,6 +103,11 @@ public class Card {
         return panMasked;
     }
 
+    /** The CVV's HMAC, only to compare a CVV in the card check. Never return it in a response. */
+    public String getCvvHmac() {
+        return cvvHmac;
+    }
+
     public int getExpiryMonth() {
         return expiryMonth;
     }
