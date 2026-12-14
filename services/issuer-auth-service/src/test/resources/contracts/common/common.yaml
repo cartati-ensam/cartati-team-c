@@ -1,0 +1,191 @@
+# =============================================================================
+#  COMMON COMPONENTS: the shared dictionary of the whole project
+# =============================================================================
+#  WHAT IS THIS FILE?
+#    Definitions used by EVERY contract: ids, money, statuses, refusal codes,
+#    the error format. They are written once here and referenced from the
+#    other files with:
+#        $ref: './common/common.yaml#/components/schemas/TransactionId'
+#    So if "what a transactionId is" changes, it changes everywhere at once.
+#
+#  It has no endpoints (paths: {}): it is a library, not an API.
+#
+#  The same values must exist in Java in the cartati-common library (P7):
+#  enums TransactionStatus, RefusalCode and ErrorCode, the Money class,
+#  PAN masking (PanMasking), the Problem record, the transactionId MDC.
+#  ContractAlignmentTest fails if the Java values and this file differ.
+#
+#  Changing something here impacts ALL teams → all three must approve.
+# =============================================================================
+
+openapi: 3.0.3
+
+info:
+  title: CARTATI common components
+  version: 0.2.0
+
+paths: {}          # no endpoints on purpose
+
+components:
+  parameters:
+
+    # ── Optional header carrying the transactionId ─────────────────────────
+    #  A caller MAY send it on any request about a payment; the callee then
+    #  has the id in its logs (MDC) from the first line, before reading the
+    #  body. Never required: the id in the path or the body stays the truth.
+    #  Java: cartati-common TransactionIdMdcFilter reads it.
+    TransactionIdHeader:
+      name: X-Transaction-Id
+      in: header
+      required: false
+      schema: { $ref: '#/components/schemas/TransactionId' }
+
+  schemas:
+
+    # ── The id of ONE payment, end to end ──────────────────────────────────
+    #  Created by acquirer-service (Team A) when the customer pays, then
+    #  copied UNCHANGED by the switch, the issuer, clearing, reconciliation.
+    #  It is the idempotency key (UNIQUE in every table keyed by a payment)
+    #  and it appears in every log line (MDC), so one payment can be followed
+    #  across all services and in Zipkin.
+    TransactionId:
+      type: string
+      format: uuid          # e.g. 3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c
+      description: Created by Team A, unchanged end to end.
+
+    # ── The id of ONE refund, end to end ────────────────────────────────────
+    #  Created by merchant-service (Team A) when a merchant refunds a captured
+    #  payment (total or partial), then copied UNCHANGED by switch, issuer,
+    #  clearing and reconciliation.
+    RefundId:
+      type: string
+      format: uuid
+      description: Created by merchant-service (Team A), unchanged end to end.
+
+    # ── Money ──────────────────────────────────────────────────────────────
+    #  Always an INTEGER number of cents ("minor units"):
+    #      12.50 MAD  →  1250
+    #  Why: a double/float cannot store 0.10 exactly, and rounding errors on
+    #  money are penalized at the defense. In Java: Long in DTOs, BigDecimal
+    #  for calculations. In the database: BIGINT (amount_cents).
+    AmountMinor:
+      type: integer
+      format: int64         # Java long / SQL BIGINT
+      minimum: 1            # a payment of 0 or a negative amount is refused (400)
+      description: Amount in cents (minor units). Never a decimal or float.
+
+    # ── Currency: ISO 4217 code, 3 capital letters ─────────────────────────
+    Currency:
+      type: string
+      pattern: '^[A-Z]{3}$'
+      example: MAD          # Moroccan dirham
+
+      # ── The life of a payment ──────────────────────────────────────────────
+    #  Full reference (diagram, who triggers each transition, refusal labels):
+    #      docs/reference/statuts-et-codes-de-refus.md   (CFL-28)
+    #
+    #  EN_ATTENTE   = waiting: sent, no final answer yet (e.g. after a timeout).
+    #                 NEVER treated as accepted.
+    #  OTP_REQUIRED = the issuer asks for the cardholder's one-time code.
+    #                 Nothing debited yet. The acquirer resubmits the SAME
+    #                 transactionId with the otp. NEVER treated as accepted.
+    #  AUTORISEE    = approved by the issuer, money held on the account.
+    #  REFUSEE      = refused (see refusalCode). Final.
+    #  ANNULEE      = cancelled / reversed before capture. Final.
+    #  CAPTUREE     = the merchant really collects the money (goes in the
+    #                 evening clearing file).
+    #  REMBOURSEE   = fully refunded to the customer. Final.
+    #
+    #  Any transition not listed below must be refused by the code.
+    TransactionStatus:
+      type: string
+      enum: [EN_ATTENTE, OTP_REQUIRED, AUTORISEE, REFUSEE, ANNULEE, CAPTUREE, REMBOURSEE]
+      description: |
+        Allowed transitions:
+          (creation)   -> EN_ATTENTE
+          EN_ATTENTE   -> OTP_REQUIRED | AUTORISEE | REFUSEE | ANNULEE
+          OTP_REQUIRED -> AUTORISEE | REFUSEE | ANNULEE
+          AUTORISEE    -> CAPTUREE | ANNULEE
+          CAPTUREE     -> REMBOURSEE (when refunded amount = captured amount)
+        A partial refund keeps CAPTUREE (the refunded amount grows).
+        REFUSEE, ANNULEE, REMBOURSEE are final.
+
+    # ── Why a payment was refused (only when status = REFUSEE) ────────────
+    #  Stable codes: the frontends translate them into messages for the user.
+    RefusalCode:
+      type: string
+      enum:
+        - SOLDE_INSUFFISANT      # not enough money on the account (issuer)
+        - CARTE_BLOQUEE          # card blocked or in opposition (card-service)
+        - CARTE_EXPIREE          # expiry date passed or wrong (card-service)
+        - PLAFOND_DEPASSE        # daily or monthly limit reached (issuer)
+        - OTP_INVALIDE           # wrong or expired one-time code (issuer)
+        - SUSPICION_FRAUDE       # refused by fraud-service rules (switch)
+        - BANQUE_INDISPONIBLE    # card-service failure at issuer, or issuer timeout at switch
+        - CARTE_INCONNUE         # no card with this number (issuer, from card-service)
+        - CVV_INVALIDE           # the CVV does not match the card (issuer, from card-service)
+
+    # ── Card number safe to show and to store ──────────────────────────────
+    #  First 6 digits (BIN: identifies the bank) + stars + last 4 digits.
+    #  This is the only form of the card number allowed outside card_db and
+    #  token_db, in responses, screens, databases and logs.
+    #  Java: PanMasking.mask(pan). At least 6 stars, even for a 13-15 digit
+    #  PAN, so the result always matches this pattern.
+    MaskedPan:
+      type: string
+      pattern: '^[0-9]{6}\*{6,9}[0-9]{4}$'
+      example: '497010******1234'
+
+    # ── The standard error body (RFC 7807 "problem details") ───────────────
+    #  Every error (4xx / 5xx) of every service has this shape, with
+    #  Content-Type: application/problem+json. Example:
+    #    { "type": "https://cartati/errors/validation-error",
+    #      "title": "Requête invalide", "status": 400,
+    #      "detail": "amountMinor must be >= 1",
+    #      "code": "VALIDATION_ERROR",
+    #      "transactionId": "3f2b8c1e-..." }
+    #  "code" is what programs test; "title"/"detail" are for humans.
+    #  "type" = https://cartati/errors/ + the code in lower-kebab-case.
+    #  Never put a PAN, CVV or OTP in "detail" (Java: Problem masks it anyway).
+    #  NOT a refusal: a refused payment is a 200 with status REFUSEE and a
+    #  refusalCode. A Problem means the request could not be processed.
+    #  Java: cartati-common Problem + ErrorCode.
+    Problem:
+      type: object
+      description: RFC 7807 problem details
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }        # https://cartati/errors/validation-error
+        title: { type: string }                    # short human summary
+        status: { type: integer, minimum: 400, maximum: 599 }   # same as the HTTP status
+        detail: { type: string }                   # human explanation of THIS occurrence
+        code:
+          type: string
+          pattern: '^[A-Z][A-Z0-9_]*$'
+          description: |
+            Stable machine-readable error code: one of ErrorCode below, or a
+            code specific to one service (e.g. ACCOUNT_BLOCKED in user-service).
+        transactionId: { $ref: '#/components/schemas/TransactionId' }   # when the error concerns a payment
+      example:
+        type: https://cartati/errors/idempotency-conflict
+        title: Identifiant déjà utilisé avec d'autres données
+        status: 409
+        detail: transactionId already received with another amount
+        code: IDEMPOTENCY_CONFLICT
+        transactionId: 3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c
+
+    # ── Error codes common to all services (Problem.code) ──────────────────
+    #  HTTP status of each one, fixed for everybody:
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR            # 400 missing / invalid field (amountMinor < 1, bad currency...)
+        - MALFORMED_REQUEST           # 400 unreadable body (not JSON, wrong type, unknown enum value)
+        - UNAUTHENTICATED             # 401 no valid JWT
+        - FORBIDDEN                   # 403 authenticated but not allowed
+        - NOT_FOUND                   # 404 unknown resource (e.g. GET of an unknown transactionId)
+        - IDEMPOTENCY_CONFLICT        # 409 same transactionId / refundId, DIFFERENT data
+        - INVALID_STATUS_TRANSITION   # 409 transition not allowed (see TransactionStatus)
+        - SERVICE_UNAVAILABLE         # 503 a called service is down or answered an error
+        - UPSTREAM_TIMEOUT            # 504 a called service did not answer in time
+        - INTERNAL_ERROR              # 500 unexpected; never show the exception message
