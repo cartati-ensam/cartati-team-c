@@ -1,8 +1,10 @@
 package com.cartati.issuer.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -138,6 +140,91 @@ class AuthorizationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("AUTORISEE"))
                 .andExpect(jsonPath("$.authorizationCode").value(code(decided)));
+    }
+
+    // ── errors (problem+json, contracts/common/common.yaml) ─────────────────
+
+    @Test
+    void the_same_transaction_id_with_another_amount_answers_409() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+        authorize(body(transactionId, 20_000)).andExpect(status().isOk());
+
+        authorize(body(transactionId, 99_999))
+                .andExpect(status().isConflict())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://cartati/errors/idempotency-conflict"))
+                .andExpect(jsonPath("$.status").value(409))
+                .andExpect(jsonPath("$.code").value("IDEMPOTENCY_CONFLICT"))
+                .andExpect(jsonPath("$.title").isString())
+                .andExpect(jsonPath("$.transactionId").value(transactionId));
+    }
+
+    @Test
+    void an_unknown_transaction_answers_404() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+
+        mvc.perform(get(AUTHORIZATIONS + "/" + transactionId))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.type").value("https://cartati/errors/not-found"))
+                .andExpect(jsonPath("$.code").value("NOT_FOUND"))
+                .andExpect(jsonPath("$.transactionId").value(transactionId));
+    }
+
+    @Test
+    void an_invalid_field_answers_400_with_the_field_names_but_never_their_values() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+        String badRequest = body(transactionId, 100)
+                .replace("\"cvv\": \"987\"", "\"cvv\": \"98\"")
+                .replace("\"currency\": \"MAD\"", "\"currency\": \"mad\"");
+
+        String answer = authorize(badRequest)
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.type").value("https://cartati/errors/validation-error"))
+                .andExpect(jsonPath("$.errors.cvv").exists())
+                .andExpect(jsonPath("$.errors.currency").exists())
+                .andExpect(jsonPath("$.transactionId").value(transactionId))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(answer).doesNotContain(PAN, "\"98\"");
+    }
+
+    @Test
+    void an_unreadable_body_answers_400_without_quoting_it(CapturedOutput logs) throws Exception {
+        String broken = "{ \"pan\": \"" + PAN + "\", \"amountMinor\": \"pas un nombre\" ";
+
+        String answer = authorize(broken)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"))
+                .andReturn().getResponse().getContentAsString();
+
+        assertThat(answer).doesNotContain(PAN);
+        assertThat(logs.getAll()).doesNotContain(PAN);
+    }
+
+    @Test
+    void an_unknown_channel_answers_400() throws Exception {
+        String request = body(UUID.randomUUID().toString(), 100).replace("TERMINAL", "TELEPHONE");
+
+        authorize(request)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("MALFORMED_REQUEST"));
+    }
+
+    @Test
+    void a_transaction_id_that_is_not_a_uuid_answers_400() throws Exception {
+        mvc.perform(get(AUTHORIZATIONS + "/pas-un-uuid"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
+    @Test
+    void a_wrong_http_method_keeps_the_problem_shape() throws Exception {
+        mvc.perform(delete(AUTHORIZATIONS))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
     }
 
     // ── logs ────────────────────────────────────────────────────────────────

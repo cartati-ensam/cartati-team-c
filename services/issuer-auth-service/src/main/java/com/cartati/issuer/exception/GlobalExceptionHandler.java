@@ -1,0 +1,135 @@
+package com.cartati.issuer.exception;
+
+import java.net.URI;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.ProblemDetail;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+
+import com.cartati.issuer.dto.AuthorizationRequest;
+
+/**
+ * Every error becomes an RFC 7807 problem+json, as contracts/common/common.yaml (Problem) asks:
+ * type, title, status, detail, a stable "code" (ErrorCode) and the transactionId when known.
+ *
+ * A refused payment is NOT an error (200 + REFUSEE). A Problem means the request could not be processed.
+ * Never put the request body nor an exception message in a response or a log: they can hold the PAN,
+ * the CVV or the OTP. Only fixed texts and field names.
+ */
+@RestControllerAdvice
+public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    /** 409: same transactionId already decided with other amount, currency or merchant. */
+    @ExceptionHandler(AuthorizationConflictException.class)
+    public ProblemDetail handleConflict(AuthorizationConflictException ex) {
+        ProblemDetail problem = problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
+                "Identifiant déjà utilisé avec d'autres données",
+                "transactionId déjà reçu avec d'autres données (montant, devise ou commerçant)");
+        problem.setProperty("transactionId", ex.getTransactionId());
+        return problem;
+    }
+
+    /** 404: GET of a transactionId the issuer never received. */
+    @ExceptionHandler(AuthorizationNotFoundException.class)
+    public ProblemDetail handleNotFound(AuthorizationNotFoundException ex) {
+        ProblemDetail problem = problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Transaction inconnue",
+                "Aucune autorisation reçue pour ce transactionId");
+        problem.setProperty("transactionId", ex.getTransactionId());
+        return problem;
+    }
+
+    /** 500: anything unexpected. Only the exception type is logged, never its message. */
+    @ExceptionHandler(Exception.class)
+    public ProblemDetail handleUnexpected(Exception ex) {
+        log.error("Erreur inattendue ({})", ex.getClass().getSimpleName());
+        return problem(HttpStatus.INTERNAL_SERVER_ERROR, "INTERNAL_ERROR", "Erreur interne",
+                "Erreur interne, réessayez plus tard");
+    }
+
+    /** 400: a field is missing or wrong (@Valid). Lists the fields, never their values. */
+    @Override
+    protected ResponseEntity<Object> handleMethodArgumentNotValid(MethodArgumentNotValidException ex,
+                                                                  HttpHeaders headers, HttpStatusCode status,
+                                                                  WebRequest request) {
+        Map<String, String> errors = new LinkedHashMap<>();
+        ex.getBindingResult().getFieldErrors()
+                .forEach(error -> errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
+        ProblemDetail problem = problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Requête invalide",
+                "Champs invalides : " + String.join(", ", errors.keySet()));
+        problem.setProperty("errors", errors);
+        transactionIdOf(ex).ifPresent(id -> problem.setProperty("transactionId", id));
+        return ResponseEntity.badRequest().body(problem);
+    }
+
+    /** 400: the body is not readable JSON. Jackson's message may quote the body (PAN): never shown. */
+    @Override
+    protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
+                                                                  HttpHeaders headers, HttpStatusCode status,
+                                                                  WebRequest request) {
+        return ResponseEntity.badRequest().body(problem(HttpStatus.BAD_REQUEST, "MALFORMED_REQUEST",
+                "Requête illisible", "Corps de requête illisible (JSON invalide, type ou valeur inconnue)"));
+    }
+
+    /** 400: a path value of the wrong type, e.g. a transactionId that is not a UUID. */
+    @Override
+    protected ResponseEntity<Object> handleTypeMismatch(TypeMismatchException ex, HttpHeaders headers,
+                                                        HttpStatusCode status, WebRequest request) {
+        return ResponseEntity.badRequest().body(problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR",
+                "Requête invalide", "Paramètre invalide : " + ex.getPropertyName()));
+    }
+
+    /** Other errors Spring handles itself (405, 415...): same shape, with a code. */
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+                                                             HttpStatusCode statusCode, WebRequest request) {
+        // Spring builds the body itself when body is null: add the code AFTER it is built
+        ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
+        if (response != null && response.getBody() instanceof ProblemDetail problem
+                && (problem.getProperties() == null || !problem.getProperties().containsKey("code"))) {
+            String code = statusCode.is4xxClientError() ? "VALIDATION_ERROR" : "INTERNAL_ERROR";
+            problem.setType(typeOf(code));
+            problem.setProperty("code", code);
+        }
+        return response;
+    }
+
+    private static ProblemDetail problem(HttpStatus status, String code, String title, String detail) {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
+        problem.setType(typeOf(code));
+        problem.setTitle(title);
+        problem.setProperty("code", code);
+        return problem;
+    }
+
+    /** https://cartati/errors/ + the code in lower-kebab-case (common.yaml). */
+    private static URI typeOf(String code) {
+        return URI.create("https://cartati/errors/" + code.toLowerCase(Locale.ROOT).replace('_', '-'));
+    }
+
+    /** The transactionId of an invalid request, when it is itself valid. */
+    private static Optional<UUID> transactionIdOf(MethodArgumentNotValidException ex) {
+        Object target = ex.getBindingResult().getTarget();
+        if (target instanceof AuthorizationRequest request) {
+            return Optional.ofNullable(request.transactionId());
+        }
+        return Optional.empty();
+    }
+}
