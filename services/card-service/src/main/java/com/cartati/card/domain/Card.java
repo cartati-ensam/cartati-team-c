@@ -87,6 +87,17 @@ public class Card {
         this.createdAt = now;
     }
 
+    /**
+     * Moves the card to {@code target}. The caller checks the move first with
+     * {@link CardStatus#canMoveTo(CardStatus)}; this method refuses a forbidden one anyway.
+     */
+    public void moveTo(CardStatus target) {
+        if (!status.canMoveTo(target)) {
+            throw new IllegalStateException("forbidden status change " + status + " -> " + target);
+        }
+        this.status = target;
+    }
+
     public UUID getId() {
         return id;
     }
