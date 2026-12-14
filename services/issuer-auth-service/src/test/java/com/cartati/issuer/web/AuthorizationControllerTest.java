@@ -11,14 +11,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.Instant;
 import java.util.UUID;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
@@ -32,6 +30,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.cartati.issuer.dto.CardCheckResult;
 import com.cartati.issuer.dto.CardVerificationResponse;
 import com.cartati.issuer.support.FakeCardService;
+import com.cartati.issuer.support.LogCapture;
 import com.cartati.issuer.support.TestBeans;
 
 /**
@@ -45,7 +44,6 @@ import com.cartati.issuer.support.TestBeans;
 @AutoConfigureMockMvc
 @Testcontainers
 @Import(TestBeans.class)
-@ExtendWith(OutputCaptureExtension.class)
 class AuthorizationControllerTest {
 
     private static final String AUTHORIZATIONS = "/api/issuer/authorizations";
@@ -62,6 +60,18 @@ class AuthorizationControllerTest {
 
     private UUID accountId;
     private UUID cardId;
+    /** The service's log events, read from Logback directly: does not depend on the console nor on test order. */
+    private LogCapture logs;
+
+    @BeforeEach
+    void captureLogs() {
+        logs = LogCapture.start();
+    }
+
+    @AfterEach
+    void stopCapturingLogs() {
+        logs.close();
+    }
 
     @BeforeEach
     void newCardAndAccount() {
@@ -192,7 +202,7 @@ class AuthorizationControllerTest {
     }
 
     @Test
-    void an_unreadable_body_answers_400_without_quoting_it(CapturedOutput logs) throws Exception {
+    void an_unreadable_body_answers_400_without_quoting_it() throws Exception {
         String broken = "{ \"pan\": \"" + PAN + "\", \"amountMinor\": \"pas un nombre\" ";
 
         String answer = authorize(broken)
@@ -201,7 +211,7 @@ class AuthorizationControllerTest {
                 .andReturn().getResponse().getContentAsString();
 
         assertThat(answer).doesNotContain(PAN);
-        assertThat(logs.getAll()).doesNotContain(PAN);
+        assertThat(logs.text()).doesNotContain(PAN);
     }
 
     @Test
@@ -230,12 +240,13 @@ class AuthorizationControllerTest {
     // ── logs ────────────────────────────────────────────────────────────────
 
     @Test
-    void the_logs_carry_the_transaction_id_but_never_the_card_data(CapturedOutput logs) throws Exception {
+    void the_logs_carry_the_transaction_id_but_never_the_card_data() throws Exception {
         String transactionId = UUID.randomUUID().toString();
 
         authorize(body(transactionId, 20_000)).andExpect(status().isOk());
 
-        assertThat(logs.getAll()).contains("txn=" + transactionId).doesNotContain(PAN, CVV);
+        // the decision is logged with this payment's transactionId (MDC), and never with the card data
+        assertThat(logs.text()).contains("txn=" + transactionId + " Décision").doesNotContain(PAN, CVV);
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────
