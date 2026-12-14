@@ -25,6 +25,7 @@ import com.cartati.issuer.dto.AuthorizationResponse;
 import com.cartati.issuer.dto.CardVerificationRequest;
 import com.cartati.issuer.dto.CardVerificationResponse;
 import com.cartati.issuer.exception.AuthorizationConflictException;
+import com.cartati.issuer.exception.AuthorizationNotFoundException;
 import com.cartati.issuer.exception.CardServiceUnavailableException;
 import com.cartati.issuer.repository.AccountRepository;
 import com.cartati.issuer.repository.AuthorizationRepository;
@@ -99,6 +100,16 @@ public class AuthorizationService {
 
         // 3. limits and balance (rules 3 and 4), under the account lock
         return save(request, () -> decideUnderLock(request, card));
+    }
+
+    /**
+     * GET /api/issuer/authorizations/{transactionId}: what was decided, used by the switch after a timeout.
+     * Read-only: never decides, never moves money.
+     */
+    public AuthorizationResponse find(UUID transactionId) {
+        return authorizations.findById(transactionId)
+                .map(stored -> AuthorizationResponse.of(stored, clock.instant()))
+                .orElseThrow(() -> new AuthorizationNotFoundException(transactionId));
     }
 
     /** Rules 3 and 4. Runs inside the transaction opened by save(): the account stays locked until commit. */

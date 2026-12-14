@@ -3,39 +3,33 @@ package com.cartati.issuer.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneOffset;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.Function;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Primary;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
-import com.cartati.issuer.client.CardServiceClient;
 import com.cartati.issuer.domain.AuthorizationStatus;
 import com.cartati.issuer.domain.RefusalCode;
 import com.cartati.issuer.dto.AuthorizationRequest;
 import com.cartati.issuer.dto.AuthorizationResponse;
 import com.cartati.issuer.dto.CardCheckResult;
-import com.cartati.issuer.dto.CardVerificationRequest;
 import com.cartati.issuer.dto.CardVerificationResponse;
 import com.cartati.issuer.exception.AuthorizationConflictException;
 import com.cartati.issuer.exception.CardServiceUnavailableException;
+import com.cartati.issuer.support.FakeCardService;
+import com.cartati.issuer.support.TestBeans;
 
 /**
  * The decision of CFL-74 on a real PostgreSQL, with card-service replaced by a hand-written fake
@@ -47,46 +41,15 @@ import com.cartati.issuer.exception.CardServiceUnavailableException;
         "management.tracing.enabled=false"
 })
 @Testcontainers
+@Import(TestBeans.class)
 class AuthorizationServiceTest {
 
-    private static final LocalDate TODAY = LocalDate.of(2027, 2, 14);
+    private static final LocalDate TODAY = TestBeans.TODAY;
     private static final String MASKED_PAN = "497010******1234";
 
     @Container
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
-
-    @TestConfiguration
-    static class FixedClock {
-        @Bean
-        @Primary
-        Clock fixedClock() {
-            return Clock.fixed(TODAY.atTime(10, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
-        }
-
-        @Bean
-        @Primary
-        FakeCardService fakeCardService() {
-            return new FakeCardService();
-        }
-    }
-
-    /** Replaces the real HTTP client: answers what the test chose, and counts the calls. */
-    static class FakeCardService extends CardServiceClient {
-
-        volatile Function<CardVerificationRequest, CardVerificationResponse> behaviour;
-        final AtomicInteger calls = new AtomicInteger();
-
-        FakeCardService() {
-            super(null);
-        }
-
-        @Override
-        public CardVerificationResponse verify(CardVerificationRequest request) {
-            calls.incrementAndGet();
-            return behaviour.apply(request);
-        }
-    }
 
     @Autowired AuthorizationService service;
     @Autowired JdbcTemplate jdbc;
