@@ -22,6 +22,14 @@ spring:
     serialization:
       write-dates-as-timestamps: false   # ISO 8601
 
+cartati:
+  # The live card check (contracts/issuer-card.yaml). See CardServiceProperties.
+  card-service:
+    url: ${CARD_SERVICE_URL:http://card-service}   # Eureka name (lb://card-service)
+    connect-timeout: 200ms
+    read-timeout: 500ms                            # x-card-check-response-budget-ms
+    load-balanced: true
+
 eureka:
   client:
     service-url:
