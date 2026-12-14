@@ -65,6 +65,12 @@ management:
   tracing:
     sampling:
       probability: 1.0
+    # CFL-54: the transactionId follows the payment through every service (conventions.md, "Tracing").
+    baggage:
+      remote-fields: transactionId        # sent and read as the HTTP header "transactionId"
+      tag-fields: transactionId           # tag on each span: search transactionId=<id> in Zipkin
+      correlation:
+        fields: transactionId             # copied into the MDC, so the log pattern prints txn=<id>
   zipkin:
     tracing:
       endpoint: ${ZIPKIN_URL:http://localhost:9411/api/v2/spans}

@@ -10,6 +10,8 @@ import com.cartati.card.dto.CardVerificationRequest;
 import com.cartati.card.dto.CardVerificationResponse;
 import com.cartati.card.service.CardVerificationService;
 
+import io.micrometer.tracing.BaggageInScope;
+import io.micrometer.tracing.Tracer;
 import jakarta.validation.Valid;
 
 /**
@@ -21,10 +23,14 @@ import jakarta.validation.Valid;
 @RequestMapping("/internal/v1/cards")
 public class InternalCardController {
 
-    private final CardVerificationService verification;
+    static final String TRANSACTION_ID = "transactionId";
 
-    public InternalCardController(CardVerificationService verification) {
+    private final CardVerificationService verification;
+    private final Tracer tracer;
+
+    public InternalCardController(CardVerificationService verification, Tracer tracer) {
         this.verification = verification;
+        this.tracer = tracer;
     }
 
     /**
@@ -33,8 +39,12 @@ public class InternalCardController {
      */
     @PostMapping("/verify")
     public CardVerificationResponse verify(@Valid @RequestBody CardVerificationRequest request) {
-        // the log pattern prints txn=<transactionId>, so every log line of this check can be traced
-        try (MDC.MDCCloseable txn = MDC.putCloseable("transactionId", request.transactionId().toString())) {
+        String transactionId = request.transactionId().toString();
+        // CFL-54: the body's transactionId goes into the trace (Zipkin tag transactionId=<id>), even when
+        // the caller did not send the header. Only this id: never the PAN, CVV or anything about the card.
+        // The MDC line keeps txn=<id> in the logs when tracing is turned off.
+        try (BaggageInScope baggage = tracer.createBaggageInScope(TRANSACTION_ID, transactionId);
+             MDC.MDCCloseable txn = MDC.putCloseable(TRANSACTION_ID, transactionId)) {
             return verification.verify(request);
         }
     }
