@@ -1,5 +1,6 @@
 package com.cartati.issuer.web;
 
+import static com.cartati.issuer.support.Secrets.alone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -249,7 +250,9 @@ class AuthorizationControllerTest {
         authorize(body(transactionId, 20_000)).andExpect(status().isOk());
 
         // the decision is logged with this payment's transactionId (MDC), and never with the card data
-        assertThat(logs.text()).contains("txn=" + transactionId + " Décision").doesNotContain(PAN, CVV);
+        assertThat(logs.text()).contains("txn=" + transactionId + " Décision")
+                .doesNotContain(PAN)
+                .doesNotContainPattern(alone(CVV));   // the random transactionId may hold "987" by chance
     }
 
     // ── OTP of online payments (CFL-81) ─────────────────────────────────────
@@ -306,7 +309,7 @@ class AuthorizationControllerTest {
                     .andExpect(jsonPath("$.errors.otp").exists())
                     .andReturn().getResponse().getContentAsString();
 
-            assertThat(answer).doesNotContain(bad);
+            assertThat(answer).doesNotContainPattern(alone(bad));   // the answer holds a random transactionId
         }
     }
 
@@ -330,15 +333,6 @@ class AuthorizationControllerTest {
                 .doesNotContainPattern(alone(OTP))
                 .doesNotContainPattern(alone(WRONG_OTP))
                 .doesNotContainPattern(alone(CVV));
-    }
-
-    /**
-     * The value as a separate number, not inside a longer one: DEBUG lines are full of numbers
-     * (SessionImpl(1198756070)...) that contain "987" by chance. A leak would read otp=123456
-     * or "otp":"123456", which this pattern finds.
-     */
-    private static String alone(String digits) {
-        return "(?<![0-9])" + digits + "(?![0-9])";
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

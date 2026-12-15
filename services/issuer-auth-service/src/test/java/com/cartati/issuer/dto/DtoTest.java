@@ -1,5 +1,6 @@
 package com.cartati.issuer.dto;
 
+import static com.cartati.issuer.support.Secrets.alone;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Instant;
@@ -53,7 +54,9 @@ class DtoTest {
     void the_switch_request_never_shows_pan_cvv_or_otp() {
         String text = valid().toString();
 
-        assertThat(text).doesNotContain(PAN, CVV, OTP, "12/27");
+        assertThat(text).doesNotContain(PAN, "12/27")
+                .doesNotContainPattern(alone(CVV))
+                .doesNotContainPattern(alone(OTP));
         assertThat(text).contains("transactionId=", "amountMinor=20000");
     }
 
@@ -61,7 +64,8 @@ class DtoTest {
     void the_card_check_request_never_shows_pan_or_cvv() {
         String text = CardVerificationRequest.from(valid()).toString();
 
-        assertThat(text).doesNotContain(PAN, CVV, "12/27");
+        // the random transactionId may hold "987" by chance: look for the CVV as a separate word
+        assertThat(text).doesNotContain(PAN, "12/27").doesNotContainPattern(alone(CVV));
     }
 
     @Test
