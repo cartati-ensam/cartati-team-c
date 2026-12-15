@@ -115,6 +115,46 @@ public class Authorization {
         return a;
     }
 
+    /**
+     * An online payment waiting for its one-time code (CFL-81). Nothing is debited and the
+     * limits and balance are not checked yet: that happens once the right code is typed.
+     * Saved WITHOUT the account id: it is set by the final decision, only if the account exists
+     * (authorizations.account_id is a foreign key to accounts).
+     */
+    public static Authorization otpRequired(UUID transactionId, UUID cardId, long amountCents, String currency,
+                                            String merchantId, String panMasked, Instant now) {
+        Authorization a = new Authorization(transactionId, null, cardId, amountCents, currency,
+                merchantId, panMasked, now);
+        a.status = AuthorizationStatus.OTP_REQUIRED;
+        a.otpRequired = true;
+        return a;
+    }
+
+    /** OTP_REQUIRED -> AUTORISEE: the right code was typed, then the limits and balance are fine. */
+    public void approve(UUID accountId, String authorizationCode, Instant now) {
+        requireWaitingForOtp(AuthorizationStatus.AUTORISEE);
+        this.status = AuthorizationStatus.AUTORISEE;
+        this.accountId = accountId;
+        this.authorizationCode = authorizationCode;
+        this.updatedAt = now;
+    }
+
+    /** OTP_REQUIRED -> REFUSEE: wrong or expired code, card blocked meanwhile, limits or balance. */
+    public void refuse(UUID accountId, RefusalCode refusalCode, Instant now) {
+        requireWaitingForOtp(AuthorizationStatus.REFUSEE);
+        this.status = AuthorizationStatus.REFUSEE;
+        this.accountId = accountId;
+        this.refusalCode = refusalCode;
+        this.updatedAt = now;
+    }
+
+    /** common.yaml: OTP_REQUIRED -> AUTORISEE | REFUSEE | ANNULEE. A final decision never changes. */
+    private void requireWaitingForOtp(AuthorizationStatus target) {
+        if (status != AuthorizationStatus.OTP_REQUIRED) {
+            throw new IllegalStateException("Transition " + status + " -> " + target + " not allowed");
+        }
+    }
+
     public UUID getTransactionId() {
         return transactionId;
     }

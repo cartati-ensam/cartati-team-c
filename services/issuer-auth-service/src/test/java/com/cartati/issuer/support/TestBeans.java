@@ -1,6 +1,5 @@
 package com.cartati.issuer.support;
 
-import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 
@@ -10,7 +9,8 @@ import org.springframework.context.annotation.Primary;
 
 /**
  * Beans shared by the decision tests (@Import(TestBeans.class)):
- * "today" fixed at 2027-02-14 10:00 UTC, and the fake card-service.
+ * "today" fixed at 2027-02-14 10:00 UTC (a clock the test can move forward),
+ * the fake card-service and a known one-time code.
  * Same configuration in every test class, so Spring reuses one context.
  */
 @TestConfiguration
@@ -20,13 +20,19 @@ public class TestBeans {
 
     @Bean
     @Primary
-    Clock fixedClock() {
-        return Clock.fixed(TODAY.atTime(10, 0).toInstant(ZoneOffset.UTC), ZoneOffset.UTC);
+    TestClock testClock() {
+        return new TestClock(TODAY.atTime(10, 0).toInstant(ZoneOffset.UTC));
     }
 
     @Bean
     @Primary
     FakeCardService fakeCardService() {
         return new FakeCardService();
+    }
+
+    @Bean
+    @Primary
+    FakeOtpCodeGenerator fakeOtpCodeGenerator() {
+        return new FakeOtpCodeGenerator();
     }
 }
