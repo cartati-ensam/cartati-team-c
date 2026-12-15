@@ -1,5 +1,6 @@
 package com.cartati.issuer.client;
 
+import static com.cartati.issuer.support.Secrets.alone;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -14,9 +15,6 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.springframework.boot.test.system.CapturedOutput;
-import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.web.client.RestClient;
 
 import com.cartati.issuer.config.CardServiceProperties;
@@ -26,14 +24,16 @@ import com.cartati.issuer.dto.CardCheckResult;
 import com.cartati.issuer.dto.CardVerificationRequest;
 import com.cartati.issuer.dto.CardVerificationResponse;
 import com.cartati.issuer.exception.CardServiceUnavailableException;
+import com.cartati.issuer.support.LogCapture;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
 /**
  * The live card check against a FAKE card-service (a small HTTP server built into Java):
  * no Docker, no real card-service. Each test chooses how the fake answers.
+ * The logs are read from Logback (LogCapture), not from the console: no time stamps nor
+ * other tests' lines, so the result does not depend on the order of the tests.
  */
-@ExtendWith(OutputCaptureExtension.class)
 class CardServiceClientTest {
 
     private static final String PAN = "4970101234561234";
@@ -55,9 +55,11 @@ class CardServiceClientTest {
     private volatile Behaviour behaviour;
     private volatile String receivedBody;
     private CardServiceClient client;
+    private LogCapture logs;
 
     @BeforeEach
     void startFakeCardService() throws IOException {
+        logs = LogCapture.start();
         fakeCardService = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
         fakeCardService.createContext(CardServiceClient.VERIFY_PATH, exchange -> {
             receivedBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
@@ -78,6 +80,7 @@ class CardServiceClientTest {
     @AfterEach
     void stopFakeCardService() {
         fakeCardService.stop(0);
+        logs.close();
     }
 
     @Test
@@ -141,22 +144,23 @@ class CardServiceClientTest {
     }
 
     @Test
-    void the_pan_reaches_card_service_but_never_the_logs(CapturedOutput logs) {
+    void the_pan_reaches_card_service_but_never_the_logs() {
         behaviour = exchange -> reply(exchange, 200, BLOCKED_ANSWER);
 
         client.verify(request());
 
         assertThat(receivedBody).contains(PAN, CVV);                // sent to card-service, on purpose
-        assertThat(logs.getAll()).contains("result=BLOCKED").doesNotContain(PAN, CVV);
+        assertThat(logs.text()).contains("result=BLOCKED").doesNotContain(PAN).doesNotContainPattern(alone(CVV));
     }
 
     @Test
-    void a_failure_never_logs_the_pan(CapturedOutput logs) {
+    void a_failure_never_logs_the_pan() {
         behaviour = exchange -> reply(exchange, 500, "{}");
 
         assertThatThrownBy(() -> client.verify(request())).isInstanceOf(CardServiceUnavailableException.class);
 
-        assertThat(logs.getAll()).contains("Vérification de carte impossible").doesNotContain(PAN, CVV);
+        assertThat(logs.text()).contains("Vérification de carte impossible")
+                .doesNotContain(PAN).doesNotContainPattern(alone(CVV));
     }
 
     // ── helpers ─────────────────────────────────────────────────────────────

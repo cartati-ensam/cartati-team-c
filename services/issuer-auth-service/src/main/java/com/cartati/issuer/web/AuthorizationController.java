@@ -14,6 +14,8 @@ import com.cartati.issuer.dto.AuthorizationRequest;
 import com.cartati.issuer.dto.AuthorizationResponse;
 import com.cartati.issuer.service.AuthorizationService;
 
+import io.micrometer.tracing.BaggageInScope;
+import io.micrometer.tracing.Tracer;
 import jakarta.validation.Valid;
 
 /**
@@ -21,23 +23,34 @@ import jakarta.validation.Valid;
  * A refused payment is a normal answer: 200 with status REFUSEE and a refusalCode.
  * Errors: 400 invalid request, 404 unknown transaction, 409 same transactionId with other data.
  *
- * The request body (PAN, CVV, OTP) is never logged. The transactionId is put in the MDC,
- * so every log line of this payment carries txn=<transactionId>.
+ * The request body (PAN, CVV, OTP) is never logged. The transactionId is put:
+ * <ul>
+ *   <li>in the trace (CFL-54): Zipkin tag transactionId=&lt;id&gt;, and sent on to card-service as the
+ *       HTTP header "transactionId", so the whole payment is found in Zipkin from its id;</li>
+ *   <li>in the MDC, so every log line of this payment carries txn=&lt;id&gt;, even with tracing off.</li>
+ * </ul>
+ * Only the transactionId goes in the trace: its data travels as plain HTTP headers.
  */
 @RestController
 @RequestMapping("/api/issuer/authorizations")
 public class AuthorizationController {
 
-    private final AuthorizationService authorizations;
+    static final String TRANSACTION_ID = "transactionId";
 
-    public AuthorizationController(AuthorizationService authorizations) {
+    private final AuthorizationService authorizations;
+    private final Tracer tracer;
+
+    public AuthorizationController(AuthorizationService authorizations, Tracer tracer) {
         this.authorizations = authorizations;
+        this.tracer = tracer;
     }
 
     /** Decide a payment. Idempotent on transactionId: a duplicate gets the stored answer. */
     @PostMapping
     public AuthorizationResponse authorize(@Valid @RequestBody AuthorizationRequest request) {
-        try (MDC.MDCCloseable txn = MDC.putCloseable("transactionId", request.transactionId().toString())) {
+        String transactionId = request.transactionId().toString();
+        try (BaggageInScope baggage = tracer.createBaggageInScope(TRANSACTION_ID, transactionId);
+             MDC.MDCCloseable txn = MDC.putCloseable(TRANSACTION_ID, transactionId)) {
             return authorizations.authorize(request);
         }
     }
@@ -45,7 +58,9 @@ public class AuthorizationController {
     /** What was decided for this payment. Read-only (used by the switch after a timeout). */
     @GetMapping("/{transactionId}")
     public AuthorizationResponse get(@PathVariable UUID transactionId) {
-        try (MDC.MDCCloseable txn = MDC.putCloseable("transactionId", transactionId.toString())) {
+        String id = transactionId.toString();
+        try (BaggageInScope baggage = tracer.createBaggageInScope(TRANSACTION_ID, id);
+             MDC.MDCCloseable txn = MDC.putCloseable(TRANSACTION_ID, id)) {
             return authorizations.find(transactionId);
         }
     }
