@@ -41,10 +41,11 @@ import com.cartati.issuer.dto.AuthorizationRequest;
 import com.cartati.issuer.dto.CardCheckResult;
 import com.cartati.issuer.dto.CardVerificationResponse;
 import com.cartati.issuer.support.FakeCardService;
+import com.cartati.issuer.support.FakeOtpCodeGenerator;
 import com.cartati.issuer.support.TestBeans;
 
 /**
- * CONTRACT TEST (CFL-74): every request sent and every answer of issuer-auth-service is checked,
+ * CONTRACT TEST (CFL-74, CFL-81): every request sent and every answer of issuer-auth-service is checked,
  * field by field, against contracts/switch-issuer.yaml (+ common/common.yaml): paths, HTTP codes,
  * required fields, types, formats (uuid, date-time), patterns (maskedPan, currency) and enum values.
  * If the code drifts from the contract, this test fails and blocks the merge.
@@ -181,6 +182,49 @@ class AuthorizationContractTest {
                 .andExpect(openApi().isValid(problemContractForAnswersOnly));
     }
 
+    // ── OTP of online payments (CFL-81) ─────────────────────────────────────
+
+    @Test
+    void otp_required_answer_follows_the_contract() throws Exception {
+        authorize(ecommerce(UUID.randomUUID(), null))
+                .andExpect(status().isOk())
+                .andExpect(openApi().isValid(contract));
+    }
+
+    @Test
+    void resubmission_with_the_otp_and_its_answer_follow_the_contract() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        authorize(ecommerce(transactionId, null));
+
+        // the request with "otp" and the AUTORISEE answer are both checked
+        authorize(ecommerce(transactionId, FakeOtpCodeGenerator.CODE))
+                .andExpect(status().isOk())
+                .andExpect(openApi().isValid(contract));
+    }
+
+    @Test
+    void wrong_otp_answers_follow_the_contract() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        authorize(ecommerce(transactionId, null));
+
+        // still OTP_REQUIRED after a wrong code, then REFUSEE / OTP_INVALIDE after the last one
+        authorize(ecommerce(transactionId, "731904")).andExpect(openApi().isValid(contract));
+        authorize(ecommerce(transactionId, "731904")).andExpect(openApi().isValid(contract));
+        authorize(ecommerce(transactionId, "731904"))
+                .andExpect(status().isOk())
+                .andExpect(openApi().isValid(contract));
+    }
+
+    @Test
+    void status_of_a_payment_waiting_for_its_otp_follows_the_contract() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        authorize(ecommerce(transactionId, null));
+
+        mvc.perform(get(AUTHORIZATIONS + "/" + transactionId))
+                .andExpect(status().isOk())
+                .andExpect(openApi().isValid(contract));
+    }
+
     // ── GET /api/issuer/authorizations/{transactionId} ──────────────────────
 
     @Test
@@ -253,6 +297,16 @@ class AuthorizationContractTest {
                   "pan": "4970101234561234", "expiry": "12/27", "cvv": "987", "channel": "TERMINAL",
                   "merchantId": "M-001", "merchantCountry": "MA", "requestedAt": "2027-02-14T10:00:00Z" }
                 """.formatted(transactionId, amountMinor);
+    }
+
+    /** An online payment as the switch sends it; otp null on the first call. */
+    private static String ecommerce(UUID transactionId, String otp) {
+        String otpField = otp == null ? "" : "\"otp\": \"" + otp + "\", ";
+        return """
+                { "transactionId": "%s", "amountMinor": 20000, "currency": "MAD",
+                  "pan": "4970101234561234", "expiry": "12/27", "cvv": "987", %s"channel": "ECOMMERCE",
+                  "merchantId": "M-001", "merchantCountry": "MA", "requestedAt": "2027-02-14T10:00:00Z" }
+                """.formatted(transactionId, otpField);
     }
 
     private void cardServiceAnswers(CardCheckResult result) {

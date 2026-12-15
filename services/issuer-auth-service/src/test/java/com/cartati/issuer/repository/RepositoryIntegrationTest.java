@@ -1,7 +1,9 @@
 package com.cartati.issuer.repository;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Optional;
 import java.util.UUID;
@@ -13,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -21,10 +24,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import com.cartati.issuer.domain.Account;
 import com.cartati.issuer.domain.DailySpend;
+import com.cartati.issuer.domain.OtpChallenge;
 
 /**
- * The repositories of CFL-74 on a real PostgreSQL: the account lock (two payments at the
- * same time cannot both read the same balance) and the sums used by the limits (rule 3).
+ * The repositories on a real PostgreSQL: the account lock (two payments at the
+ * same time cannot both read the same balance), the sums used by the limits (rule 3)
+ * and the storage of the one-time codes (CFL-81).
  * Every test uses new random ids, so tests don't see each other's rows.
  */
 @SpringBootTest(properties = {
@@ -38,8 +43,13 @@ class RepositoryIntegrationTest {
     @ServiceConnection
     static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
 
+    /** A fake hash: these tests only check the storage, the real HMAC comes with OtpService. */
+    private static final String HASH = "a".repeat(64);
+    private static final Instant NOW = Instant.parse("2027-02-14T10:00:00Z");
+
     @Autowired AccountRepository accounts;
     @Autowired DailySpendRepository dailySpend;
+    @Autowired OtpChallengeRepository otpChallenges;
     @Autowired TransactionTemplate tx;
     @Autowired JdbcTemplate jdbc;
 
@@ -123,7 +133,65 @@ class RepositoryIntegrationTest {
         assertThat(dailySpend.findById(new DailySpend.Key(card, day.plusDays(1)))).isEmpty();
     }
 
+    // ── One-time codes (CFL-81) ─────────────────────────────────────────────
+
+    @Test
+    void a_challenge_is_saved_and_found_again_by_its_transaction() {
+        UUID transactionId = insertOtpRequiredAuthorization();
+        Instant expiresAt = NOW.plusSeconds(300);
+
+        otpChallenges.saveAndFlush(OtpChallenge.create(transactionId, HASH, expiresAt, NOW));
+
+        Optional<OtpChallenge> found = otpChallenges.findByTransactionId(transactionId);
+        assertThat(found).hasValueSatisfying(challenge -> {
+            assertThat(challenge.getId()).isNotNull();
+            assertThat(challenge.getCodeHash()).isEqualTo(HASH);
+            assertThat(challenge.getAttempts()).isZero();
+            assertThat(challenge.getExpiresAt()).isEqualTo(expiresAt);
+            assertThat(challenge.toString()).doesNotContain(HASH);
+        });
+    }
+
+    @Test
+    void a_payment_without_challenge_has_none() {
+        assertThat(otpChallenges.findByTransactionId(UUID.randomUUID())).isEmpty();
+    }
+
+    @Test
+    void three_wrong_attempts_are_kept_and_the_database_refuses_a_fourth() {
+        UUID transactionId = insertOtpRequiredAuthorization();
+        UUID id = otpChallenges.saveAndFlush(
+                OtpChallenge.create(transactionId, HASH, NOW.plusSeconds(300), NOW)).getId();
+
+        for (int i = 0; i < 3; i++) {
+            tx.executeWithoutResult(status -> otpChallenges.findById(id).orElseThrow().recordFailedAttempt());
+        }
+        assertThat(otpChallenges.findById(id).orElseThrow().getAttempts()).isEqualTo(3);
+
+        // even if the Java code forgot the limit, CHECK (attempts BETWEEN 0 AND 3) stops it
+        assertThatThrownBy(() -> tx.executeWithoutResult(status ->
+                otpChallenges.findById(id).orElseThrow().recordFailedAttempt()))
+                .isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(otpChallenges.findById(id).orElseThrow().getAttempts()).isEqualTo(3);
+    }
+
+    @Test
+    void a_challenge_needs_an_existing_authorization() {
+        OtpChallenge orphan = OtpChallenge.create(UUID.randomUUID(), HASH, NOW.plusSeconds(300), NOW);
+
+        // foreign key to authorizations: the authorization and its challenge are saved together
+        assertThatThrownBy(() -> otpChallenges.saveAndFlush(orphan))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
+
+    private UUID insertOtpRequiredAuthorization() {
+        UUID transactionId = UUID.randomUUID();
+        jdbc.update("INSERT INTO authorizations (transaction_id, amount_cents, currency, status, otp_required) "
+                + "VALUES (?, 12500, 'MAD', 'OTP_REQUIRED', TRUE)", transactionId);
+        return transactionId;
+    }
 
     private UUID insertAccount(long balanceCents) {
         return jdbc.queryForObject(

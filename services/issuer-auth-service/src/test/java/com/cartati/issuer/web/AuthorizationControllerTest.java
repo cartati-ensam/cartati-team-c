@@ -30,11 +30,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import com.cartati.issuer.dto.CardCheckResult;
 import com.cartati.issuer.dto.CardVerificationResponse;
 import com.cartati.issuer.support.FakeCardService;
+import com.cartati.issuer.support.FakeOtpCodeGenerator;
 import com.cartati.issuer.support.LogCapture;
 import com.cartati.issuer.support.TestBeans;
 
 /**
- * The HTTP API of CFL-74 (contracts/switch-issuer.yaml), called like the switch would:
+ * The HTTP API of CFL-74 and CFL-81 (contracts/switch-issuer.yaml), called like the switch would:
  * real JSON in, real JSON out, real PostgreSQL, fake card-service.
  */
 @SpringBootTest(properties = {
@@ -49,6 +50,8 @@ class AuthorizationControllerTest {
     private static final String AUTHORIZATIONS = "/api/issuer/authorizations";
     private static final String PAN = "4970101234561234";
     private static final String CVV = "987";
+    private static final String OTP = FakeOtpCodeGenerator.CODE;
+    private static final String WRONG_OTP = "731904";
 
     @Container
     @ServiceConnection
@@ -249,6 +252,95 @@ class AuthorizationControllerTest {
         assertThat(logs.text()).contains("txn=" + transactionId + " Décision").doesNotContain(PAN, CVV);
     }
 
+    // ── OTP of online payments (CFL-81) ─────────────────────────────────────
+
+    @Test
+    void an_online_payment_answers_otp_required_without_decision_fields() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+
+        authorize(ecommerce(transactionId, null))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transactionId").value(transactionId))
+                .andExpect(jsonPath("$.status").value("OTP_REQUIRED"))
+                .andExpect(jsonPath("$.maskedPan").value("497010******1234"))
+                .andExpect(jsonPath("$.respondedAt").isString())
+                .andExpect(jsonPath("$.refusalCode").doesNotExist())
+                .andExpect(jsonPath("$.authorizationCode").doesNotExist())
+                .andExpect(jsonPath("$.otp").doesNotExist());
+    }
+
+    @Test
+    void the_same_transaction_sent_again_with_the_right_code_is_approved() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+        authorize(ecommerce(transactionId, null)).andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+
+        authorize(ecommerce(transactionId, OTP))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("AUTORISEE"))
+                .andExpect(jsonPath("$.authorizationCode").isString())
+                .andExpect(jsonPath("$.refusalCode").doesNotExist());
+    }
+
+    @Test
+    void three_wrong_codes_answer_otp_invalide() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+        authorize(ecommerce(transactionId, null));
+
+        authorize(ecommerce(transactionId, WRONG_OTP)).andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+        authorize(ecommerce(transactionId, WRONG_OTP)).andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+        authorize(ecommerce(transactionId, WRONG_OTP))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REFUSEE"))
+                .andExpect(jsonPath("$.refusalCode").value("OTP_INVALIDE"))
+                .andExpect(jsonPath("$.authorizationCode").doesNotExist());
+    }
+
+    @Test
+    void a_badly_formed_otp_answers_400_without_quoting_it() throws Exception {
+        String transactionId = UUID.randomUUID().toString();
+
+        for (String bad : new String[] {"12345", "1234567", "12a456"}) {
+            String answer = authorize(ecommerce(transactionId, bad))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.errors.otp").exists())
+                    .andReturn().getResponse().getContentAsString();
+
+            assertThat(answer).doesNotContain(bad);
+        }
+    }
+
+    @Test
+    void the_otp_never_appears_in_the_logs_even_in_debug() throws Exception {
+        logs.close();
+        logs = LogCapture.startWithDebug();   // Spring, Hibernate and our own DEBUG lines too
+        String transactionId = UUID.randomUUID().toString();
+
+        authorize(ecommerce(transactionId, null)).andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+        authorize(ecommerce(transactionId, WRONG_OTP)).andExpect(jsonPath("$.status").value("OTP_REQUIRED"));
+        authorize(ecommerce(transactionId, OTP)).andExpect(jsonPath("$.status").value("AUTORISEE"));
+
+        String text = logs.text();
+        // the whole path is logged, with this payment's transactionId...
+        assertThat(text).contains("txn=" + transactionId + " OTP demandé",
+                "txn=" + transactionId + " OTP faux",
+                "txn=" + transactionId + " OTP correct");
+        // ...but never the code that was generated, the wrong one typed, nor the card data
+        assertThat(text).doesNotContain(PAN)
+                .doesNotContainPattern(alone(OTP))
+                .doesNotContainPattern(alone(WRONG_OTP))
+                .doesNotContainPattern(alone(CVV));
+    }
+
+    /**
+     * The value as a separate number, not inside a longer one: DEBUG lines are full of numbers
+     * (SessionImpl(1198756070)...) that contain "987" by chance. A leak would read otp=123456
+     * or "otp":"123456", which this pattern finds.
+     */
+    private static String alone(String digits) {
+        return "(?<![0-9])" + digits + "(?![0-9])";
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private ResultActions authorize(String json) throws Exception {
@@ -262,6 +354,16 @@ class AuthorizationControllerTest {
                   "pan": "%s", "expiry": "12/27", "cvv": "%s", "channel": "TERMINAL",
                   "merchantId": "M-001", "merchantCountry": "MA", "requestedAt": "2027-02-14T10:00:00Z" }
                 """.formatted(transactionId, amountMinor, PAN, CVV);
+    }
+
+    /** An online payment; otp null on the first call, then the code typed by the customer. */
+    private static String ecommerce(String transactionId, String otp) {
+        String otpField = otp == null ? "" : "\"otp\": \"" + otp + "\", ";
+        return """
+                { "transactionId": "%s", "amountMinor": 20000, "currency": "MAD",
+                  "pan": "%s", "expiry": "12/27", "cvv": "%s", %s"channel": "ECOMMERCE",
+                  "merchantId": "M-001", "merchantCountry": "MA", "requestedAt": "2027-02-14T10:00:00Z" }
+                """.formatted(transactionId, PAN, CVV, otpField);
     }
 
     private void cardServiceAnswers(CardCheckResult result) {

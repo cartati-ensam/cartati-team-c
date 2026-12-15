@@ -1,6 +1,7 @@
 package com.cartati.issuer.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.Objects;
 import java.util.Optional;
@@ -14,11 +15,13 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cartati.issuer.client.CardServiceClient;
+import com.cartati.issuer.config.OtpProperties;
 import com.cartati.issuer.domain.Account;
 import com.cartati.issuer.domain.Authorization;
 import com.cartati.issuer.domain.AuthorizationStatus;
 import com.cartati.issuer.domain.CardSnapshot;
 import com.cartati.issuer.domain.DailySpend;
+import com.cartati.issuer.domain.OtpChallenge;
 import com.cartati.issuer.domain.RefusalCode;
 import com.cartati.issuer.dto.AuthorizationRequest;
 import com.cartati.issuer.dto.AuthorizationResponse;
@@ -31,24 +34,34 @@ import com.cartati.issuer.repository.AccountRepository;
 import com.cartati.issuer.repository.AuthorizationRepository;
 import com.cartati.issuer.repository.CardSnapshotRepository;
 import com.cartati.issuer.repository.DailySpendRepository;
+import com.cartati.issuer.repository.OtpChallengeRepository;
 
 /**
- * The issuer's decision for one payment (CFL-74, contracts/switch-issuer.yaml).
+ * The issuer's decision for one payment (CFL-74, CFL-81, contracts/switch-issuer.yaml).
  *
  * <pre>
  * 1. Already decided (same transactionId)?  same data -> stored answer;  other data -> 409
+ *      stored OTP_REQUIRED + otp sent        -> check the code (step 4 below)
  * 2. Live card check (card-service)           failure -> BANQUE_INDISPONIBLE; result != OK -> its refusal code
- * 3. ONE short transaction:
+ * 3. ECOMMERCE: save OTP_REQUIRED + the HASH of a new code, answer OTP_REQUIRED (nothing debited)
+ *    TERMINAL / WALLET_QR: decide now (5)
+ * 4. Same transactionId + otp: card checked again, then ONE transaction:
+ *      lock the authorization (SELECT ... FOR UPDATE)
+ *      expired code                           -> OTP_INVALIDE
+ *      wrong code                             -> one attempt used; OTP_REQUIRED, or OTP_INVALIDE after the last one
+ *      right code                             -> decide (5)
+ * 5. Decision, in ONE short transaction:
  *      lock the account (SELECT ... FOR UPDATE)
  *      daily / monthly limits                 -> PLAFOND_DEPASSE
  *      balance                                -> SOLDE_INSUFFISANT
  *      [CFL-75: debit + ledger_entries + daily_spend, here, under the same lock]
- *      save AUTORISEE + authorization code
+ *      AUTORISEE + authorization code
  * </pre>
  *
  * Every decision, approval or refusal, is saved: a duplicate request gets the same answer.
- * The card-service call is made BEFORE the transaction, so the account is never locked
- * while waiting for the network. A payment is never accepted when something is unknown.
+ * The card-service call is made BEFORE any transaction, so nothing is locked while waiting
+ * for the network. A payment is never accepted when something is unknown.
+ * The one-time code is never logged, never stored, never returned: only its hash is kept.
  */
 @Service
 public class AuthorizationService {
@@ -59,30 +72,40 @@ public class AuthorizationService {
     private final AccountRepository accounts;
     private final CardSnapshotRepository cardSnapshots;
     private final DailySpendRepository dailySpend;
+    private final OtpChallengeRepository otpChallenges;
     private final CardServiceClient cardService;
     private final AuthorizationCodeGenerator codeGenerator;
+    private final OtpService otp;
+    private final OtpProperties otpProperties;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
     @SuppressWarnings("java:S107")
     public AuthorizationService(AuthorizationRepository authorizations, AccountRepository accounts,
                                 CardSnapshotRepository cardSnapshots, DailySpendRepository dailySpend,
-                                CardServiceClient cardService, AuthorizationCodeGenerator codeGenerator,
-                                TransactionTemplate transaction, Clock clock) {
+                                OtpChallengeRepository otpChallenges, CardServiceClient cardService,
+                                AuthorizationCodeGenerator codeGenerator, OtpService otp,
+                                OtpProperties otpProperties, TransactionTemplate transaction, Clock clock) {
         this.authorizations = authorizations;
         this.accounts = accounts;
         this.cardSnapshots = cardSnapshots;
         this.dailySpend = dailySpend;
+        this.otpChallenges = otpChallenges;
         this.cardService = cardService;
         this.codeGenerator = codeGenerator;
+        this.otp = otp;
+        this.otpProperties = otpProperties;
         this.transaction = transaction;
         this.clock = clock;
     }
 
     public AuthorizationResponse authorize(AuthorizationRequest request) {
-        // 1. duplicate request: answer what was already decided, never decide twice
+        // 1. known transactionId: answer what was already decided, or check the OTP it waits for
         Optional<Authorization> stored = authorizations.findById(request.transactionId());
         if (stored.isPresent()) {
+            if (isOtpAnswer(stored.get(), request)) {
+                return checkOtp(request);
+            }
             return replay(stored.get(), request);
         }
 
@@ -98,8 +121,13 @@ public class AuthorizationService {
             return save(request, () -> refused(request, card, cardRefusal.get()));
         }
 
-        // 3. limits and balance (rules 3 and 4), under the account lock
-        return save(request, () -> decideUnderLock(request, card));
+        // 3. online payment: ask for the one-time code first (simplified 3-D Secure)
+        if (request.channel() == AuthorizationRequest.Channel.ECOMMERCE) {
+            return askForOtp(request, card);
+        }
+
+        // 5. limits and balance (rules 3 and 4), under the account lock
+        return save(request, () -> newAuthorization(request, card, decideUnderLock(request, card)));
     }
 
     /**
@@ -112,8 +140,118 @@ public class AuthorizationService {
                 .orElseThrow(() -> new AuthorizationNotFoundException(transactionId));
     }
 
-    /** Rules 3 and 4. Runs inside the transaction opened by save(): the account stays locked until commit. */
-    private Authorization decideUnderLock(AuthorizationRequest request, CardVerificationResponse card) {
+    // ── OTP (CFL-81) ────────────────────────────────────────────────────────
+
+    /** The resubmission that finishes the challenge: same payment, same data, with the code. */
+    private static boolean isOtpAnswer(Authorization stored, AuthorizationRequest request) {
+        return stored.getStatus() == AuthorizationStatus.OTP_REQUIRED
+                && request.otp() != null
+                && sameBusinessData(stored, request);
+    }
+
+    /**
+     * Step 3: saves OTP_REQUIRED and the hash of a new code in ONE transaction (the challenge
+     * needs its authorization: foreign key). The code itself is never logged nor stored.
+     */
+    private AuthorizationResponse askForOtp(AuthorizationRequest request, CardVerificationResponse card) {
+        String code = otp.generate();
+        // TODO CFL-84: give the code to the cardholder (decided with P6). Until then it is only hashed.
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(otpProperties.ttl());
+        String codeHash = otp.hash(request.transactionId(), code);
+
+        return persist(request, () -> {
+            Authorization saved = authorizations.saveAndFlush(Authorization.otpRequired(request.transactionId(),
+                    card.cardId(), request.amountMinor(), request.currency(), request.merchantId(),
+                    card.maskedPan(), now));
+            otpChallenges.saveAndFlush(OtpChallenge.create(request.transactionId(), codeHash, expiresAt, now));
+            log.info("OTP demandé, valable jusqu'à {}", expiresAt);
+            return saved;
+        });
+    }
+
+    /** Step 4: the card is checked again (it may have been blocked since), then the code under lock. */
+    private AuthorizationResponse checkOtp(AuthorizationRequest request) {
+        CardVerificationResponse card;
+        RefusalCode cardRefusal;
+        try {
+            card = cardService.verify(CardVerificationRequest.from(request));
+            cardRefusal = CardCheckMapper.refusalFor(card.result()).orElse(null);
+        } catch (CardServiceUnavailableException e) {
+            card = null;
+            cardRefusal = RefusalCode.BANQUE_INDISPONIBLE;
+        }
+        CardVerificationResponse checkedCard = card;
+        RefusalCode refusal = cardRefusal;
+
+        Authorization decided = transaction.execute(status ->
+                checkOtpUnderLock(request, checkedCard, refusal));
+        log.info("Décision : status={} refusalCode={}", decided.getStatus(), decided.getRefusalCode());
+        return AuthorizationResponse.of(decided, clock.instant());
+    }
+
+    /** Runs inside the transaction: the authorization stays locked until commit. */
+    private Authorization checkOtpUnderLock(AuthorizationRequest request, CardVerificationResponse card,
+                                            RefusalCode cardRefusal) {
+        Authorization authorization = authorizations.findByIdForUpdate(request.transactionId()).orElseThrow();
+        Instant now = clock.instant();
+
+        // another request finished this payment while we were waiting for the lock: its answer stands
+        if (authorization.getStatus() != AuthorizationStatus.OTP_REQUIRED) {
+            log.info("OTP reçu pour un paiement déjà décidé : réponse enregistrée renvoyée");
+            return authorization;
+        }
+        if (cardRefusal != null) {
+            authorization.refuse(null, cardRefusal, now);
+            return authorization;
+        }
+        // the code must come with the card of the first request, not another one
+        if (!Objects.equals(card.cardId(), authorization.getCardId())) {
+            log.warn("OTP envoyé avec une autre carte que la demande initiale : 409");
+            throw new AuthorizationConflictException(request.transactionId());
+        }
+
+        Optional<OtpChallenge> found = otpChallenges.findByTransactionId(request.transactionId());
+        if (found.isEmpty()) {
+            log.warn("Aucun OTP enregistré pour ce paiement : refus");
+            authorization.refuse(null, RefusalCode.OTP_INVALIDE, now);
+            return authorization;
+        }
+        OtpChallenge challenge = found.get();
+
+        if (challenge.isExpired(now)) {
+            log.info("OTP expiré : refus");
+            authorization.refuse(null, RefusalCode.OTP_INVALIDE, now);
+            return authorization;
+        }
+        if (!otp.matches(challenge, request.otp())) {
+            challenge.recordFailedAttempt();
+            int left = challenge.attemptsLeft(otpProperties.maxAttempts());
+            log.warn("OTP faux : essais restants={}", left);
+            if (left == 0) {
+                authorization.refuse(null, RefusalCode.OTP_INVALIDE, now);
+            }
+            return authorization;   // still OTP_REQUIRED while attempts are left
+        }
+
+        log.info("OTP correct : contrôle des plafonds et du solde");
+        Decision decision = decideUnderLock(request, card);
+        if (decision.approved()) {
+            authorization.approve(decision.accountId(), decision.authorizationCode(), now);
+        } else {
+            authorization.refuse(decision.accountId(), decision.refusalCode(), now);
+        }
+        return authorization;
+    }
+
+    // ── decision (rules 3 and 4) ────────────────────────────────────────────
+
+    /**
+     * Rules 3 and 4. Runs inside a transaction: the account stays locked until commit.
+     * Returns only the decision, applied either to a new authorization (TERMINAL, WALLET_QR)
+     * or to the one waiting for its OTP: limits, balance and the future debit live in ONE place.
+     */
+    private Decision decideUnderLock(AuthorizationRequest request, CardVerificationResponse card) {
         long amount = request.amountMinor();
 
         Optional<Account> account = card.accountId() == null
@@ -122,16 +260,14 @@ public class AuthorizationService {
         if (account.isEmpty()) {
             log.warn("Compte introuvable pour cardId={} : refus", card.cardId());
             // saved WITHOUT the account id: authorizations.account_id must point to an existing account
-            return Authorization.refused(request.transactionId(), null, card.cardId(), amount,
-                    request.currency(), request.merchantId(), card.maskedPan(),
-                    RefusalCode.BANQUE_INDISPONIBLE, clock.instant());
+            return Decision.refused(null, RefusalCode.BANQUE_INDISPONIBLE);
         }
 
         // limits unknown (card.status.changed not received yet): refuse, never pay without a limit
         Optional<CardSnapshot> limits = cardSnapshots.findById(card.cardId());
         if (limits.isEmpty()) {
             log.warn("Plafonds inconnus pour cardId={} : refus", card.cardId());
-            return refused(request, card, RefusalCode.BANQUE_INDISPONIBLE);
+            return Decision.refused(card.accountId(), RefusalCode.BANQUE_INDISPONIBLE);
         }
 
         // rule 3: daily and monthly limits (UTC days)
@@ -142,29 +278,60 @@ public class AuthorizationService {
         long spentThisMonth = dailySpend.sumBetween(card.cardId(), today.withDayOfMonth(1), today);
         if (spentToday + amount > limits.get().getDailyLimitCents()
                 || spentThisMonth + amount > limits.get().getMonthlyLimitCents()) {
-            return refused(request, card, RefusalCode.PLAFOND_DEPASSE);
+            return Decision.refused(card.accountId(), RefusalCode.PLAFOND_DEPASSE);
         }
 
         // rule 4: enough money
         if (!account.get().canPay(amount)) {
-            return refused(request, card, RefusalCode.SOLDE_INSUFFISANT);
+            return Decision.refused(card.accountId(), RefusalCode.SOLDE_INSUFFISANT);
         }
 
         // TODO CFL-75: debit the account, write the DEBIT ledger entry and add the amount to daily_spend
         // HERE, in this same transaction and under this same lock. Until then an approval moves no money:
-        // do not deploy CFL-74 alone as a complete payment.
-        return Authorization.approved(request.transactionId(), card.accountId(), card.cardId(), amount,
-                request.currency(), request.merchantId(), card.maskedPan(), codeGenerator.next(), clock.instant());
+        // do not deploy CFL-74 alone as a complete payment. Both paths (with and without OTP) come here.
+        return Decision.approved(card.accountId(), codeGenerator.next());
+    }
+
+    /** The outcome of rules 3 and 4: approved with a code, or refused with a reason. */
+    private record Decision(boolean approved, UUID accountId, RefusalCode refusalCode, String authorizationCode) {
+
+        static Decision approved(UUID accountId, String authorizationCode) {
+            return new Decision(true, accountId, null, authorizationCode);
+        }
+
+        static Decision refused(UUID accountId, RefusalCode refusalCode) {
+            return new Decision(false, accountId, refusalCode, null);
+        }
+    }
+
+    /** A payment decided at once (no OTP): a new row with the decision. */
+    private Authorization newAuthorization(AuthorizationRequest request, CardVerificationResponse card,
+                                           Decision decision) {
+        if (decision.approved()) {
+            return Authorization.approved(request.transactionId(), decision.accountId(), card.cardId(),
+                    request.amountMinor(), request.currency(), request.merchantId(), card.maskedPan(),
+                    decision.authorizationCode(), clock.instant());
+        }
+        return Authorization.refused(request.transactionId(), decision.accountId(), card.cardId(),
+                request.amountMinor(), request.currency(), request.merchantId(), card.maskedPan(),
+                decision.refusalCode(), clock.instant());
+    }
+
+    // ── saving and duplicates ───────────────────────────────────────────────
+
+    /** Saves one new decision in its own transaction and answers it. */
+    private AuthorizationResponse save(AuthorizationRequest request, Supplier<Authorization> decision) {
+        return persist(request, () -> authorizations.saveAndFlush(decision.get()));
     }
 
     /**
-     * Saves the decision in one transaction and answers it. If the same transactionId was saved
-     * at the same moment by another request (primary key violation), that stored decision wins.
+     * Runs the work in one transaction and answers the saved authorization. If the same transactionId
+     * was saved at the same moment by another request (primary key violation), that stored decision wins.
      */
-    private AuthorizationResponse save(AuthorizationRequest request, Supplier<Authorization> decision) {
+    private AuthorizationResponse persist(AuthorizationRequest request, Supplier<Authorization> work) {
         Authorization saved;
         try {
-            saved = transaction.execute(status -> authorizations.saveAndFlush(decision.get()));
+            saved = transaction.execute(status -> work.get());
         } catch (DataIntegrityViolationException e) {
             Authorization winner = authorizations.findById(request.transactionId()).orElseThrow(() -> e);
             return replay(winner, request);

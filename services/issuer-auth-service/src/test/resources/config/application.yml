@@ -1,0 +1,5 @@
+# Read by Spring IN ADDITION to src/main/resources/application.yml, during the tests only.
+# src/test is never copied into the Docker image: this key can never reach a real environment.
+cartati:
+  otp:
+    secret: test-only-secret-not-used-anywhere-else-0123456789

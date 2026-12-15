@@ -29,6 +29,11 @@ cartati:
     connect-timeout: 200ms
     read-timeout: 500ms                            # x-card-check-response-budget-ms
     load-balanced: true
+  # One-time code of online payments (CFL-81). See OtpProperties.
+  otp:
+    secret: ${OTP_HMAC_SECRET}     # no default on purpose: the service does not start without the key
+    ttl: 5m                        # validity of a code
+    max-attempts: 3                # wrong codes allowed, then OTP_INVALIDE
 
 eureka:
   client:
