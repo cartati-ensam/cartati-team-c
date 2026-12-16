@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Independent parent: does NOT inherit from cartati-platform.
+         Versions are pinned to the values in cartati-platform/docs/conventions.md -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.3.5</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>com.cartati.teamc</groupId>
+    <artifactId>cartati-team-c</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>CARTATI — Équipe C — Banque émettrice</name>
+
+    <modules>
+        <module>issuer-service</module>
+        <module>card-service</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <!-- 1.19.8 (Boot 3.3.5 default) cannot talk to Docker 29 on GitHub runners -->
+        <testcontainers.version>1.21.4</testcontainers.version>
+        <spring-cloud.version>2023.0.3</spring-cloud.version>
+        <springdoc.version>2.6.0</springdoc.version>
+        <openapi-generator.version>7.8.0</openapi-generator.version>
+        <!-- Bump deliberately, in a PR linked to a Jira ticket -->
+        <contracts.version>contracts-v0.1</contracts.version>
+        <contracts.base-url>https://raw.githubusercontent.com/cartati-ensam/cartati-platform/${contracts.version}/contracts</contracts.base-url>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>org.springframework.cloud</groupId>
+                <artifactId>spring-cloud-dependencies</artifactId>
+                <version>${spring-cloud.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <pluginManagement>
+            <plugins>
+                <plugin>
+                    <groupId>org.openapitools</groupId>
+                    <artifactId>openapi-generator-maven-plugin</artifactId>
+                    <version>${openapi-generator.version}</version>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+</project>

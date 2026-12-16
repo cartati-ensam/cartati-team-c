@@ -1,0 +1,3 @@
+# Only the jar built by CI goes into the image
+*
+!target/app.jar
