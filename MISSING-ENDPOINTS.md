@@ -18,14 +18,13 @@ All amounts are integer minor units (`amountMinor`, MAD cents). All errors are R
 
 | id | endpoint | team | service | owner | screens |
 |---|---|---|---|---|---|
-| CRD-01 | `GET /api/cardholders/me` | C | card-service | P6 Soufiane | C-01 to C-12 |
 | CRD-03 | `POST /api/cards/virtual` | C | card-service | P6 Soufiane | C-08, C-09 |
 | CRD-04 | `POST /api/cards` with `productType` + limits, no PAN/CVV for an agent | C | card-service | P6 Soufiane | G-03, G-05 |
 | CRD-05 | limit bounds in `GET /api/cards/{cardId}/limits` | C | card-service | P6 Soufiane | C-04 |
 | CRD-06 | `POST` / `DELETE /api/cards/{cardId}/wallet` | C | card-service | P6 Soufiane | C-03, C-11 |
 | CRD-07 | `GET /api/cardholders?q=&status=&page=&size=` + `GET /api/cardholders/stats` | C | card-service | P6 Soufiane | G-01, G-02 |
 | ISS-01 | `POST /api/issuer/accounts` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
-| ISS-02 | `GET /api/issuer/accounts?holderId=` | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
+| ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
 | ISS-03 | `POST /api/issuer/prepaid/{cardId}/topup` | C | issuer-service · authorization | P5 Btissam | C-10 |
 | ISS-04 | `POST /api/issuer/accounts/{accountId}/deposits` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
 | ISS-05 | amount spent today / this month per card | C | issuer-service · authorization | P5 Btissam | C-03, C-04 |
@@ -39,6 +38,7 @@ Endpoints already wired (they exist today):
 
 - `POST /api/auth/login`, `POST /api/auth/change-password`, `GET /api/users/me` (user-service)
 - `GET /api/users?page&size`, `GET /api/users/{id}`, `POST /api/users`, `PATCH /api/users/{id}/block` (user-service, ADMIN only for block)
+- `GET /api/cardholders/me` (card-service, CFL-76: the cardholder of `X-User-Id`; name and phone come from `GET /api/users/me`)
 - `POST /api/cardholders`, `GET /api/cardholders/{holderId}`, `GET /api/cardholders/{holderId}/cards` (card-service)
 - `GET /api/cards/{cardId}`, `POST /api/cards/{cardId}/block`, `POST /api/cards/{cardId}/unblock`, `POST /api/cards/{cardId}/oppose` (card-service)
 - `GET /api/cards/{cardId}/limits`, `PUT /api/cards/{cardId}/limits` (card-service)
@@ -46,20 +46,6 @@ Endpoints already wired (they exist today):
 - `POST /api/cards` (card-service, today only `{holderId, accountId}`: see CRD-04)
 
 ---
-
-### CRD-01 — GET /api/cardholders/me
-
-- **Screens:** C-01 to C-12 (every client screen starts from the holder of the logged-in user)
-- **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** Find the cardholder linked to the logged-in user. Today the app only knows the `userId` from the JWT, and card-service only exposes `GET /api/cardholders/{holderId}`.
-- **Request:** no body. The gateway sets `X-User-Id` from the token; the service looks up `cardholders.user_id`.
-- **Response:** `200 CardholderResponse`:
-  ```json
-  { "id": "…", "userId": "…", "firstName": "Salma", "lastName": "Bennani", "phone": "0612345678", "status": "ACTIVE", "createdAt": "2026-12-01T09:00:00Z" }
-  ```
-  Errors:
-  - `404 NOT_FOUND`: no cardholder for this user (for example a staff account)
-- **Notes:** Never trust a `holderId` sent by the client: the other client endpoints must check that the card or holder belongs to `X-User-Id` (ownership check, P6 Soufiane).
 
 ### CRD-03 — POST /api/cards/virtual
 
@@ -142,24 +128,47 @@ Endpoints already wired (they exist today):
 - **Purpose:** Open a bank account for a cardholder. Balances live in issuer-service, so the account is created there.
 - **Request:**
   ```json
-  { "holderId": "…", "type": "CURRENT|PREPAID" }
+  { "holderId": "…", "type": "CHECKING|PREPAID" }
   ```
 - **Response:** `201 AccountResponse`:
   ```json
-  { "id": "…", "holderId": "…", "type": "CURRENT", "rib": "…", "balanceMinor": 0, "availableMinor": 0, "currency": "MAD", "status": "ACTIVE" }
+  { "id": "…", "type": "CHECKING", "balanceMinor": 0, "holdMinor": 0, "availableMinor": 0, "currency": "MAD" }
   ```
   Errors:
   - `422 VALIDATION_ERROR`: unknown type
-- **Notes:** AGENT and ADMIN only.
+- **Notes:**
+  - AGENT and ADMIN only.
+  - `type` uses the values of `accounts.account_type`. The response has the same shape as ISS-02.
+  - Keep the owner of the account (see ISS-02, ownership check).
 
-### ISS-02 — GET /api/issuer/accounts?holderId=
+### ISS-02 — GET /api/issuer/accounts/{accountId} (proposed, CFL-76)
 
-- **Screens:** C-01 (balance on the home screen), C-10 (prepaid top-up source), G-04 (client file)
-- **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam
-- **Purpose:** The accounts of a holder with their balance and available amount (balance minus holds).
-- **Request:** query `holderId`.
-- **Response:** `200 AccountResponse[]` (same shape as ISS-01).
-- **Notes:** A CLIENT may only read their own holder (ownership check); AGENT and ADMIN can read any.
+- **Screens:** C-01 (balance on the home screen), C-03, C-10 (prepaid top-up source), G-04 (client file)
+- **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam (her CFL-75)
+- **Status:** **proposal from the app side (P6 Soufiane), to confirm by P5 Btissam.** The app is already wired to it
+  (`HttpClientApi.accounts()`): until issuer-service exposes it, the call fails and the screen shows the error.
+- **Purpose:** The balance and the available amount of one account. The `accounts` table of issuer_db has no
+  `holder_id`, so the app does not ask "the accounts of a holder": it takes each card's `accountId` from card-service
+  (`GET /api/cardholders/{id}/cards`) and asks the issuer for that account.
+- **Request:** path `accountId` (UUID). No body. `X-User-Id` set by the gateway.
+- **Response:** `200 AccountResponse`:
+  ```json
+  { "id": "…", "type": "CHECKING", "balanceMinor": 1000000, "holdMinor": 45000, "availableMinor": 955000, "currency": "MAD" }
+  ```
+  - `type`: `CHECKING` or `PREPAID` (the values of `accounts.account_type`)
+  - `availableMinor` = `balance_cents − hold_cents` (money reserved by a payment not captured yet)
+
+  Errors:
+  - `401 UNAUTHENTICATED`: no `X-User-Id`
+  - `403 FORBIDDEN`: the account is not the caller's
+  - `404 NOT_FOUND`: unknown account
+- **Notes:**
+  - **Ownership check, to decide by P5 Btissam:** issuer-service does not know who owns an account. Either add the
+    owner to `accounts` in a new migration (for example `user_id`, set when the account is created, see ISS-01), or ask
+    card-service which holder uses this `accountId`.
+  - **The account must exist** (ISS-01): today `POST /api/cards` (card-service) takes an `accountId` that nothing
+    creates in issuer_db.
+  - AGENT and ADMIN access (G-04) needs the role from the gateway (CFL-59 follow-up, P7 Mouad): not needed for CFL-76.
 
 ### ISS-03 — POST /api/issuer/prepaid/{cardId}/topup
 

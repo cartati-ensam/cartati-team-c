@@ -1,13 +1,15 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, map } from 'rxjs';
+import { Observable, forkJoin, map, of, switchMap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 import { formatAmount, uuid } from '../../core/format';
+import { UserProfile } from '../../core/models/auth.model';
 import {
   Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
 } from '../../core/models/bank.model';
 import { missingEndpoint } from '../missing-endpoint';
+import { BackendAccount, BackendCardholder, toAccount, toCardholder } from './account-mapper';
 import {
   BackendOperation, BackendOperationDetail, BackendPage, FILTER_TO_TYPE, splitOperationId, toOperation, toOperationPage
 } from './operation-mapper';
@@ -54,14 +56,32 @@ export class HttpClientApi extends ClientApi {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.gatewayBaseUrl}/api`;
 
+  /**
+   * Exists (CFL-76): GET /api/cardholders/me (card-service, from X-User-Id) + GET /api/users/me (user-service:
+   * name, phone, status). card-service keeps only the user_id, never the person's details.
+   */
   me(): Observable<Cardholder> {
-    // TODO(MISSING-ENDPOINT: CRD-01) the cardholder of the logged-in user (X-User-Id) is not exposed.
-    return missingEndpoint('CRD-01', 'GET /api/cardholders/me');
+    return forkJoin({
+      holder: this.http.get<BackendCardholder>(`${this.base}/cardholders/me`),
+      user: this.http.get<UserProfile>(`${this.base}/users/me`)
+    }).pipe(map(({ holder, user }) => toCardholder(holder, user)));
   }
 
+  /**
+   * Accounts of a holder = the accounts of their cards: GET /api/cardholders/{id}/cards gives each card's accountId,
+   * then GET /api/issuer/accounts/{accountId} gives its balance.
+   * TODO(MISSING-ENDPOINT: ISS-02) the issuer URL is the one PROPOSED to P5 Btissam (MISSING-ENDPOINTS.md):
+   * until issuer-service exposes it, this call fails with 404 and the screens show the error.
+   */
   accounts(holderId: string): Observable<Account[]> {
-    // TODO(MISSING-ENDPOINT: ISS-02) accounts and balances of a holder.
-    return missingEndpoint('ISS-02', `GET /api/issuer/accounts?holderId=${holderId}`);
+    return this.cards(holderId).pipe(
+      switchMap((cards) => {
+        const ids = [...new Set(cards.map((c) => c.accountId))];
+        if (!ids.length) return of([] as Account[]);
+        return forkJoin(ids.map((id) => this.http.get<BackendAccount>(`${this.base}/issuer/accounts/${id}`)))
+          .pipe(map((accounts) => accounts.map((a) => toAccount(a, holderId))));
+      })
+    );
   }
 
   /** Exists: GET /api/cardholders/{id}/cards */
