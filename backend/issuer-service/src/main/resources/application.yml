@@ -20,6 +20,7 @@ spring:
       hibernate.jdbc.time_zone: UTC
   flyway:
     enabled: true
+    out-of-order: true   # first module's V1..V99 can come after the second module's V100 (ADR-0004)
     # One folder per module: authorization V1..V99, reconciliation V100 and up (no number collision)
     locations: classpath:db/migration/authorization,classpath:db/migration/reconciliation
   jackson:
