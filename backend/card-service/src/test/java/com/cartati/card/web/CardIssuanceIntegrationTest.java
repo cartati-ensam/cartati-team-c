@@ -36,6 +36,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /** Cardholders and card issuance through the HTTP API, on a real PostgreSQL (CFL-71). */
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
+        "cartati.consumers.enabled=false",
         "management.tracing.enabled=false"
 })
 @AutoConfigureMockMvc

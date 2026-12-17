@@ -19,7 +19,6 @@ All amounts are integer minor units (`amountMinor`, MAD cents). All errors are R
 | id | endpoint | team | service | owner | screens |
 |---|---|---|---|---|---|
 | CRD-01 | `GET /api/cardholders/me` | C | card-service | P6 Soufiane | C-01 to C-12 |
-| CRD-02 | `GET /api/cardholders/{holderId}/operations` + `GET /api/operations/{operationId}` | C | card-service | P6 Soufiane | C-01, C-03, C-05, C-06 |
 | CRD-03 | `POST /api/cards/virtual` | C | card-service | P6 Soufiane | C-08, C-09 |
 | CRD-04 | `POST /api/cards` with `productType` + limits, no PAN/CVV for an agent | C | card-service | P6 Soufiane | G-03, G-05 |
 | CRD-05 | limit bounds in `GET /api/cards/{cardId}/limits` | C | card-service | P6 Soufiane | C-04 |
@@ -43,6 +42,7 @@ Endpoints already wired (they exist today):
 - `POST /api/cardholders`, `GET /api/cardholders/{holderId}`, `GET /api/cardholders/{holderId}/cards` (card-service)
 - `GET /api/cards/{cardId}`, `POST /api/cards/{cardId}/block`, `POST /api/cards/{cardId}/unblock`, `POST /api/cards/{cardId}/oppose` (card-service)
 - `GET /api/cards/{cardId}/limits`, `PUT /api/cards/{cardId}/limits` (card-service)
+- `GET /api/cardholders/{holderId}/operations`, `GET /api/operations/{operationId}?type=` (card-service, CFL-77: history fed by `card.operation.recorded`, owner only)
 - `POST /api/cards` (card-service, today only `{holderId, accountId}`: see CRD-04)
 
 ---
@@ -60,24 +60,6 @@ Endpoints already wired (they exist today):
   Errors:
   - `404 NOT_FOUND`: no cardholder for this user (for example a staff account)
 - **Notes:** Never trust a `holderId` sent by the client: the other client endpoints must check that the card or holder belongs to `X-User-Id` (ownership check, P6 Soufiane).
-
-### CRD-02 — GET /api/cardholders/{holderId}/operations + GET /api/operations/{operationId}
-
-- **Screens:** C-01 (last operations), C-03 (card detail), C-05 (history with filters and infinite scroll), C-06 (operation detail)
-- **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** The card history. It is fed by the `card.operation.recorded` event (issuer-service → card-service, carries `cardId`), because only the issuer knows which card paid.
-- **Request:** `GET /api/cardholders/{holderId}/operations?cardId=&type=PAYMENT|REFUND|TOPUP|DEPOSIT&month=YYYY-MM&page=0&size=20`. `GET /api/operations/{operationId}` for one line.
-- **Response:** `200 Page<OperationResponse>`:
-  ```json
-  { "content": [ { "id": "…", "transactionId": "…", "cardId": "…", "maskedPan": "497010******1234", "type": "PAYMENT", "status": "CAPTUREE", "amountMinor": 45000, "currency": "MAD", "merchantName": "Marjane Ain Sebaa", "occurredAt": "2026-12-16T18:42:00Z" } ],
-    "page": 0, "size": 20, "totalElements": 57, "totalPages": 3 }
-  ```
-  Errors:
-  - `404 NOT_FOUND`: unknown holder or operation
-  - `403 FORBIDDEN`: not the logged-in holder
-- **Notes:**
-  - Statuses are the transaction statuses of the contracts (`EN_ATTENTE`, `OTP_REQUIRED`, `AUTORISEE`, `REFUSEE`, `ANNULEE`, `CAPTUREE`, `REMBOURSEE`).
-  - `UNIQUE (transaction_id, type)` on the history table so a replayed event is not counted twice.
 
 ### CRD-03 — POST /api/cards/virtual
 
@@ -193,7 +175,7 @@ Endpoints already wired (they exist today):
   Errors:
   - `422 VALIDATION_ERROR` with detail "insufficient funds": not enough on the source account (no such `ErrorCode` today)
   - `422 VALIDATION_ERROR`: amount ≤ 0 or above the max prepaid balance
-- **Notes:** Must emit `card.operation.recorded` so the history (CRD-02) shows a "Recharge".
+- **Notes:** Must emit `card.operation.recorded` so the card history (`GET /api/cardholders/{holderId}/operations`) shows a "Recharge".
 
 ### ISS-04 — POST /api/issuer/accounts/{accountId}/deposits
 

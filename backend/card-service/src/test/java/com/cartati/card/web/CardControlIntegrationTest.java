@@ -36,6 +36,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
+        "cartati.consumers.enabled=false",
         "management.tracing.enabled=false"
 })
 @AutoConfigureMockMvc

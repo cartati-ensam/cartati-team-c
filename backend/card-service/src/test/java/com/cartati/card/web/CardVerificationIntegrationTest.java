@@ -34,6 +34,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 /** The live card check POST /internal/v1/cards/verify (CFL-73, contracts/issuer-card.yaml). */
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
+        "cartati.consumers.enabled=false",
         "management.tracing.enabled=false"
 })
 @AutoConfigureMockMvc

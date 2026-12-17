@@ -9,6 +9,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
+        "cartati.consumers.enabled=false",
         "management.tracing.enabled=false"
 })
 @Testcontainers

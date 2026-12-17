@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { Observable, map } from 'rxjs';
 import { environment } from '../../../environments/environment';
@@ -8,6 +8,9 @@ import {
   Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
 } from '../../core/models/bank.model';
 import { missingEndpoint } from '../missing-endpoint';
+import {
+  BackendOperation, BackendOperationDetail, BackendPage, FILTER_TO_TYPE, splitOperationId, toOperation, toOperationPage
+} from './operation-mapper';
 import { HOUR, MockBank } from '../mock-bank';
 import { mockDelay, mockError } from '../mock-delay';
 
@@ -97,14 +100,22 @@ export class HttpClientApi extends ClientApi {
     return this.http.put<CardLimits>(`${this.base}/cards/${cardId}/limits`, { dailyLimitMinor, monthlyLimitMinor });
   }
 
+  /** Exists (CFL-77): GET /api/cardholders/{id}/operations, fed by card.operation.recorded. Owner only. */
   operations(holderId: string, query: OperationQuery): Observable<Page<Operation>> {
-    // TODO(MISSING-ENDPOINT: CRD-02) card history (fed by card.operation.recorded).
-    return missingEndpoint('CRD-02', `GET /api/cardholders/${holderId}/operations?type=${query.type}&page=${query.page}`);
+    let params = new HttpParams().set('page', query.page).set('size', query.size);
+    const type = FILTER_TO_TYPE[query.type];
+    if (type) params = params.set('type', type);
+    if (query.cardId) params = params.set('cardId', query.cardId);
+    return this.http.get<BackendPage<BackendOperation>>(`${this.base}/cardholders/${holderId}/operations`, { params })
+      .pipe(map(toOperationPage));
   }
 
-  operation(operationId: string): Observable<Operation> {
-    // TODO(MISSING-ENDPOINT: CRD-02)
-    return missingEndpoint('CRD-02', `GET /api/operations/${operationId}`);
+  /** Exists (CFL-77): GET /api/operations/{operationId}?type=, with the other lines of the same payment. */
+  operation(id: string): Observable<Operation> {
+    const { operationId, type } = splitOperationId(id);
+    const params = type ? new HttpParams().set('type', type) : undefined;
+    return this.http.get<BackendOperationDetail>(`${this.base}/operations/${operationId}`, { params })
+      .pipe(map((d) => toOperation(d.operation, d.related)));
   }
 
   pendingOtp(): Observable<OtpChallenge | null> {
