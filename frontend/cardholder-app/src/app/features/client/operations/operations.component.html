@@ -1,0 +1,41 @@
+<ion-content>
+  <div class="page">
+    <header style="padding:0 16px"><h1 style="margin:0;font-size:26px;font-weight:500">Opérations</h1></header>
+    <div class="chips-x" style="padding:0 16px" role="toolbar" aria-label="Filtres">
+      @for (t of types; track t.key) { <button type="button" class="fc" [class.on]="type() === t.key" [attr.aria-pressed]="type() === t.key" (click)="setType(t.key)">{{ t.label }}</button> }
+      <label class="fc sel"><span class="sr-only">Carte</span>
+        <select [value]="cardId()" (change)="setCard($any($event.target).value)">
+          <option value="">Carte : toutes</option>
+          @for (c of store.cards() ?? []; track c.id) { <option [value]="c.id">Carte •••• {{ last4(c.maskedPan) }}</option> }
+        </select>
+      </label>
+      <label class="fc sel"><span class="sr-only">Mois</span>
+        <select [value]="month()" (change)="month.set($any($event.target).value)">
+          <option value="">Tous les mois</option>
+          @for (m of months(); track m.key) { <option [value]="m.key">{{ m.label }}</option> }
+        </select>
+      </label>
+    </div>
+
+    @if (error(); as e) { <div class="err-box" role="alert" style="margin:0 16px">{{ e }}</div> }
+
+    @for (d of days(); track d.label) {
+      <section class="col" style="gap:6px;padding:0 16px">
+        <span class="lbl" style="padding:0 4px">{{ d.label }}</span>
+        <div class="glass" style="padding:4px 14px">
+          @for (o of d.ops; track o.id) { <app-op-row [op]="o" timeMode="time" /> }
+        </div>
+      </section>
+    } @empty {
+      @if (!loading() && !error()) { <div class="glass empty" style="margin:0 16px">Aucune opération pour ces filtres.</div> }
+    }
+
+    @if (loading()) {
+      <div class="col" style="padding:0 16px;gap:8px" aria-label="Chargement de la suite">
+        <div class="skel" style="height:54px;border-radius:16px"></div><div class="skel" style="height:54px;border-radius:16px;opacity:.6"></div>
+      </div>
+    }
+    @if (!hasMore() && ops().length > 0) { <span class="muted" style="text-align:center;font-size:12px">Fin de l'historique</span> }
+  </div>
+  <ion-infinite-scroll [disabled]="!hasMore() || loading()" (ionInfinite)="more($event)"><ion-infinite-scroll-content loadingSpinner="none" /></ion-infinite-scroll>
+</ion-content>

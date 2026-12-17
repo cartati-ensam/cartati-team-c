@@ -1,0 +1,11 @@
+<div class="scene-bank pal-violet cshell">
+  <div class="cbody"><router-outlet /></div>
+  @if (showTabs()) {
+    <nav class="glass tabbar" aria-label="Navigation principale">
+      <a class="tab" routerLink="/accueil" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Accueil</a>
+      <a class="tab" routerLink="/cartes" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>Cartes</a>
+      <a class="tab" routerLink="/operations" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Opérations</a>
+      <a class="tab" routerLink="/profil" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profil</a>
+    </nav>
+  }
+</div>

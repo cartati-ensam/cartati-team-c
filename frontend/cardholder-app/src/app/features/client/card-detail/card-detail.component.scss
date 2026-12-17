@@ -1,0 +1,9 @@
+.flip { border: 0; background: transparent; padding: 0; cursor: pointer; width: 330px; max-width: 100%; }
+.flip .cv { width: 100%; }
+.act { display: flex; align-items: center; gap: 12px; padding: 12px 14px; min-height: 56px; text-decoration: none; color: var(--a900); border: 0; border-top: 1px solid rgba(31, 20, 24, .07); background: transparent; width: 100%; font: inherit; cursor: pointer; text-align: left; }
+.act[disabled] { opacity: .55; cursor: not-allowed; }
+.act .i { width: 38px; height: 38px; border-radius: 12px; background: var(--a-soft); display: flex; align-items: center; justify-content: center; flex: none; }
+.bar { height: 5px; border-radius: 3px; background: rgba(31, 20, 24, .1); }
+.bar > div { height: 100%; border-radius: 3px; background: var(--a600); transition: width 420ms var(--e-out); }
+.suspect { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: rgba(254, 243, 199, .9); color: #78350F; font-size: 13px; line-height: 1.45; animation: rise 420ms var(--e-out); }
+.danger { border-radius: 20px; border: 1px solid rgba(185, 28, 28, .3); background: rgba(254, 226, 226, .5); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }

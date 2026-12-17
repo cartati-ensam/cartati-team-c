@@ -1,0 +1,4 @@
+.page { padding: 22px 0 110px; display: flex; flex-direction: column; gap: 14px; max-width: 480px; margin: 0 auto; color: var(--a900); }
+.sel { position: relative; padding: 0 10px; }
+.sel select { border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; outline: none; }
+.fc.sel:focus-within { outline: 3px solid rgba(47, 91, 234, .45); }

@@ -1,0 +1,4 @@
+.cshell { position: fixed; inset: 0; display: flex; flex-direction: column; }
+.cbody { flex: 1; position: relative; min-height: 0; }
+.cbody > ::ng-deep :not(router-outlet) { display: block; height: 100%; }
+.tabbar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); width: calc(100% - 28px); max-width: 452px; margin: 0; z-index: 20; animation: rise 420ms var(--e-out); }

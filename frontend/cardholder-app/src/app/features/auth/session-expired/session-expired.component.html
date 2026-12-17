@@ -1,0 +1,13 @@
+@if (auth.sessionExpired()) {
+  <div class="backdrop">
+    <div class="dialog box" role="alertdialog" aria-modal="true" aria-labelledby="s04t">
+      <div style="position:relative;width:76px;height:76px">
+        <svg width="76" height="76" viewBox="0 0 76 76" aria-hidden="true"><circle cx="38" cy="38" r="33" fill="none" stroke="rgba(217,119,6,.18)" stroke-width="6"/><circle cx="38" cy="38" r="33" fill="none" stroke="#D97706" stroke-width="6" stroke-linecap="round" stroke-dasharray="207" stroke-dashoffset="207" transform="rotate(-90 38 38)"/></svg>
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#B45309" stroke-width="2" style="position:absolute;left:23px;top:23px" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+      </div>
+      <h1 id="s04t">Session expirée</h1>
+      <span style="font-size:15px;color:#4A5370;line-height:1.5">Pour votre sécurité, vous avez été déconnecté après une période d'inactivité. Reconnectez-vous pour reprendre là où vous en étiez.</span>
+      <button class="btn btn-bank" style="height:52px;width:100%;margin-top:6px" (click)="relogin()">Se reconnecter</button>
+    </div>
+  </div>
+}

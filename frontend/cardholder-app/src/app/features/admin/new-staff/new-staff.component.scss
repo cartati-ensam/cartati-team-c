@@ -1,0 +1,7 @@
+:host { display: contents; }
+.main { flex: 999 1 520px; min-width: 0; padding: 30px 32px; display: flex; flex-direction: column; gap: 16px; }
+.aside { flex: 1 1 300px; padding: 22px 24px; display: flex; flex-direction: column; gap: 10px; }
+h1 { margin: 0; font-size: 26px; font-weight: 500; }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.span2 { grid-column: span 2; }
+@media (max-width: 640px) { .g2 { grid-template-columns: 1fr; } .span2 { grid-column: auto; } }

@@ -1,0 +1,33 @@
+<div class="scene-dark pal-violet mscroll">
+  <div class="qr-page">
+    <header class="row" style="align-self:stretch;gap:10px">
+      <a routerLink="/portefeuille" class="close" aria-label="Fermer"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></a>
+      <b style="font-size:17px">Payer par QR</b>
+    </header>
+    <span style="font-size:15px;opacity:.85;text-align:center">Présentez ce code au terminal du commerçant</span>
+    <div class="frame" [class.amber]="left() <= 10">
+      <svg width="300" height="300" viewBox="0 0 300 300" aria-hidden="true" style="position:absolute;inset:0">
+        <rect x="4" y="4" width="292" height="292" rx="36" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="6"/>
+        <rect class="qring" x="4" y="4" width="292" height="292" rx="36" fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round" [attr.stroke-dasharray]="perimeter" [attr.stroke-dashoffset]="offset()"/>
+      </svg>
+      <div class="qbox">
+        @if (svg(); as q) {
+          <svg width="214" height="214" [attr.viewBox]="'0 0 ' + q.size + ' ' + q.size" role="img" aria-label="QR de paiement à usage unique" shape-rendering="crispEdges"><path [attr.d]="q.d" fill="#120A0E"/></svg>
+        } @else if (error()) {
+          <span style="color:#7F1D1D;font-size:13px;padding:18px;text-align:center">{{ error() }}</span>
+        } @else {
+          <span class="spin" style="border-color:rgba(18,10,14,.2);border-top-color:#120A0E"></span>
+        }
+      </div>
+    </div>
+    @if (svg()) { <span class="num" style="font-size:14px;opacity:.8" aria-live="polite">Nouveau code dans {{ mmss() }} · usage unique</span> }
+    @if (error()) { <button type="button" class="btn btn-white" (click)="generate()">Réessayer</button> }
+    @if (card(); as c) {
+      <section class="det">
+        <div class="row" style="justify-content:space-between"><span style="opacity:.7">Carte</span><b class="num">Jeton •••• {{ (c.walletToken ?? '').replace('tok_', '') }}</b></div>
+        <div class="row" style="justify-content:space-between"><span style="opacity:.7">Liée à</span><b class="num">{{ product() }} •••• {{ last4(c.maskedPan) }}</b></div>
+      </section>
+    }
+    <div class="row" style="margin-top:auto;gap:10px;font-size:13px;opacity:.75"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Augmentez la luminosité de l'écran pour faciliter la lecture</div>
+  </div>
+</div>

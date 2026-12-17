@@ -1,0 +1,5 @@
+.stack { display: flex; flex-direction: column; }
+.slot { display: block; text-decoration: none; border-radius: 18px; box-shadow: 0 -6px 20px -10px rgba(0, 0, 0, .35), 0 22px 40px -18px rgba(10, 14, 40, .5); transition: transform 240ms var(--e-out); }
+.slot + .slot { margin-top: -152px; }
+.slot:hover, .slot:focus-visible { transform: translateY(-6px); }
+@media (min-width: 440px) { .slot + .slot { margin-top: -180px; } }

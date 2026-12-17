@@ -1,0 +1,16 @@
+<div class="scene-bank pal-violet bo">
+  <nav class="glass-dark side" aria-label="Back-office banque">
+    <span class="logo">C</span>
+    <a routerLink="/agent" routerLinkActive="on-bank" [routerLinkActiveOptions]="{ exact: true }" aria-label="Tableau de bord agent" title="Tableau de bord"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg></a>
+    <a routerLink="/agent/clients" [class.on-bank]="active('/agent/clients')" aria-label="Clients" title="Clients"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6 6 0 0 1 3.5 6"/></svg></a>
+    <a routerLink="/agent/clients/nouveau" routerLinkActive="on-bank" aria-label="Nouveau client" title="Nouveau client"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10" cy="8" r="4"/><path d="M3 21a7 7 0 0 1 14 0M19 8v6M16 11h6"/></svg></a>
+    @if (isAdmin()) {
+      <span class="sep"></span>
+      <a routerLink="/admin/utilisateurs" [class.on-bank]="active('/admin/utilisateurs')" aria-label="Utilisateurs" title="Utilisateurs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17a5 5 0 0 1 9 0"/></svg></a>
+      <a routerLink="/admin/utilisateurs/nouveau" routerLinkActive="on-bank" aria-label="Créer un agent ou un admin" title="Créer un agent ou un admin"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><path d="M12 8v6M9 11h6"/></svg></a>
+    }
+    <span style="height:30px"></span>
+    <a role="button" tabindex="0" (click)="auth.logout()" (keydown.enter)="auth.logout()" aria-label="Se déconnecter" title="Se déconnecter"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg></a>
+  </nav>
+  <main class="bo-main"><router-outlet /></main>
+</div>

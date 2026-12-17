@@ -1,0 +1,135 @@
+<app-bo-topbar [title]="file() ? file()!.holder.firstName + ' ' + file()!.holder.lastName : 'Fiche client'" sub="Clients / Fiche client">
+  <a routerLink="/agent/clients" class="btn btn-white" style="text-decoration:none">← Clients</a>
+</app-bo-topbar>
+
+@if (error(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+
+@if (file(); as f) {
+  <section class="glass-dark ident">
+    <span class="big-av">{{ ini() }}</span>
+    <div class="col" style="gap:4px">
+      <div class="row" style="gap:10px;flex-wrap:wrap"><span style="font-size:26px;font-weight:500">{{ f.holder.firstName }} {{ f.holder.lastName }}</span><span class="badge {{ st().badge }}">{{ st().label }}</span></div>
+      <span class="num" style="font-size:14px;opacity:.75">{{ phone() }} · client depuis le {{ day(f.holder.createdAt) }} · {{ f.holder.verified === false ? 'identité à vérifier' : 'identité vérifiée' }}</span>
+    </div>
+    <div class="row" style="margin-left:auto;flex-wrap:wrap;gap:10px">
+      <button type="button" class="btn btn-white" (click)="openDeposit()" [disabled]="f.accounts.length === 0">Déposer de l'argent</button>
+      <button type="button" class="btn btn-bank" style="box-shadow:none" (click)="openIssue()" [disabled]="f.holder.status === 'BLOCKED'">Émettre une carte</button>
+      @if (f.holder.status === 'ACTIVE') {
+        <button type="button" class="btn blockc" (click)="modal.set('block-client')">Bloquer le client</button>
+      }
+    </div>
+  </section>
+
+  <div class="grid-auto" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr))">
+    @for (a of f.accounts; track a.id) {
+      <div class="glass kpi col" style="gap:6px">
+        <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:13px">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · ••• {{ a.number.slice(-4) }}</span><span class="badge {{ a.status === 'OUVERT' ? 'b-card-act' : 'b-card-clo' }}" style="height:22px;font-size:11px">{{ a.status === 'OUVERT' ? 'Ouvert' : 'Fermé' }}</span></div>
+        <span class="num" style="font-size:30px;font-weight:600">{{ units(a.balanceMinor) }} <span style="font-size:14px">MAD</span></span>
+        @if (a.reservedMinor > 0) { <span style="font-size:12px;color:#92400E">dont {{ mad(a.reservedMinor) }} réservés</span> }
+        @if (a.maxBalanceMinor) {
+          <div style="height:6px;border-radius:3px;background:rgba(31,20,24,.1)"><div [style.width.%]="(a.balanceMinor / a.maxBalanceMinor) * 100" style="height:100%;border-radius:3px;background:var(--a600)"></div></div>
+          <span class="num muted" style="font-size:11px">plafond de solde {{ mad(a.maxBalanceMinor) }}</span>
+        }
+      </div>
+    } @empty {
+      <div class="glass kpi col" style="gap:8px"><b>Aucun compte affiché</b><span class="muted" style="font-size:13px">{{ accountsNote() }}</span>
+        <button type="button" class="btn btn-white" style="align-self:flex-start" (click)="openAccount()" [disabled]="busy()">Ouvrir un compte courant</button></div>
+    }
+  </div>
+
+  <section class="glass" style="padding:18px 10px 10px;display:flex;flex-direction:column;gap:8px">
+    <div class="row" style="justify-content:space-between;align-items:baseline;padding:0 14px"><b style="font-size:17px">Cartes</b><span class="muted" style="font-size:13px">{{ f.cards.length }} carte(s)</span></div>
+    <div style="overflow-x:auto"><table class="dt">
+      <thead><tr><th>Produit</th><th>Numéro</th><th>Compte</th><th>Expire</th><th>Plafond jour</th><th>Statut</th><th style="text-align:right">Action</th></tr></thead>
+      <tbody>
+        @for (c of f.cards; track c.id) {
+          <tr>
+            <td><div class="row" style="gap:10px"><span class="cv {{ prodCls(c.productType) }}" style="width:44px;padding:0;border-radius:6px;box-shadow:none" aria-hidden="true"></span><b style="font-size:14px">{{ prodLabel(c.productType) }}</b></div></td>
+            <td class="num" style="font-size:13px">{{ c.maskedPan }}</td>
+            <td class="muted" style="font-size:13px">{{ accLabel(c) }}</td>
+            <td class="num" style="font-size:13px">{{ exp(c) }}</td>
+            <td class="num" style="font-size:13px">{{ dailyOf(c) }}</td>
+            <td><span class="badge {{ cardMeta(c).badge }}">{{ cardMeta(c).label }}</span></td>
+            <td style="text-align:right">
+              @if (effective(c) === 'ACTIVE') { <button type="button" class="btn btn-ghost sm" (click)="modal.set({ card: c })">Bloquer</button> }
+              @if (c.status === 'BLOCKED') { <button type="button" class="btn btn-ghost sm" [disabled]="busy()" (click)="unblock(c)">Débloquer</button> }
+            </td>
+          </tr>
+        } @empty { <tr><td colspan="7" class="muted">Aucune carte. Utilisez « Émettre une carte ».</td></tr> }
+      </tbody>
+    </table></div>
+  </section>
+} @else {
+  @if (!error()) { <div class="skel" style="height:120px;border-radius:24px"></div><div class="skel" style="height:240px;border-radius:24px"></div> }
+}
+
+@if (modal(); as m) {
+  <div class="backdrop" (click)="close()" (keydown.escape)="close()" tabindex="-1">
+    <div class="dialog" role="dialog" aria-modal="true" [attr.aria-label]="title()" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()" tabindex="-1" style="width:520px">
+      <div class="row" style="justify-content:space-between"><b style="font-size:20px">{{ title() }}</b><button type="button" class="icon-btn" aria-label="Fermer" (click)="close()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+
+      @if (m === 'issue') {
+        @if (issued(); as c) {
+          <div class="cv {{ prodCls(c.productType) }}" style="width:100%;animation:pop 520ms cubic-bezier(.34,1.56,.64,1)">
+            <span class="badge stb b-card-act" style="height:22px;font-size:11px">Active</span>
+            <div class="row" style="gap:10px;position:relative;z-index:1"><span class="chip"></span><span class="cv-tag">{{ prodLabel(c.productType) }}</span></div>
+            <span class="cv-pan" style="position:relative;z-index:1">{{ face(c.maskedPan) }}</span>
+            <div class="row" style="justify-content:space-between;align-items:flex-end;position:relative;z-index:1"><div class="col" style="gap:2px"><span class="cv-meta">Expire</span><span class="cv-val">{{ exp(c) }}</span></div><span class="cv-mark">CARTATI</span></div>
+          </div>
+          <span class="muted" style="font-size:14px">Carte émise : <b class="num" style="color:var(--a900)">{{ c.maskedPan }}</b> · expire {{ exp(c) }}. Le numéro complet n'est jamais affiché à l'agent ; le client le retrouve masqué dans son application.</span>
+          <button type="button" class="btn btn-bank" (click)="close()">Terminé</button>
+        } @else {
+          <div class="col" style="gap:6px"><span class="lbl">Produit</span>
+            <div class="g2">
+              @for (p of products; track p.key) {
+                <button type="button" class="prod" [class.on]="prod() === p.key" [attr.aria-pressed]="prod() === p.key" (click)="pickProduct(p.key)">
+                  <span class="cv {{ p.cls }}" style="width:44px;padding:0;border-radius:6px;box-shadow:none" aria-hidden="true"></span>
+                  <span class="col"><b style="font-size:14px">{{ p.n }}</b><span class="muted" style="font-size:12px">{{ p.s }}</span></span>
+                </button>
+              }
+            </div></div>
+          <label class="col" style="gap:6px"><span class="lbl">Compte lié</span><span class="field">
+            <select [value]="accId()" (change)="accId.set($any($event.target).value)" style="border:0;background:transparent;font:inherit;font-size:15px;width:100%;outline:0">
+              @for (a of eligible(); track a.id) { <option [value]="a.id">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · ••• {{ a.number.slice(-4) }} · {{ mad(a.balanceMinor) }}</option> }
+              @if (eligible().length === 0) { <option value="">Aucun compte {{ prod() === 'PREPAID' ? 'prépayé' : 'courant' }} ouvert</option> }
+            </select></span></label>
+          @if (eligible().length === 0) {
+            <button type="button" class="btn btn-ghost" (click)="openAccount(prod() === 'PREPAID' ? 'PREPAYE' : 'COURANT')" [disabled]="busy()">Ouvrir un compte {{ prod() === 'PREPAID' ? 'prépayé' : 'courant' }}</button>
+          }
+          <div class="g2">
+            <label class="col" style="gap:6px"><span class="lbl">Plafond journalier</span><span class="field"><input class="num" [value]="daily()" (input)="daily.set($any($event.target).value)" inputmode="numeric"><b class="muted">MAD</b></span></label>
+            <label class="col" style="gap:6px"><span class="lbl">Plafond mensuel</span><span class="field"><input class="num" [value]="monthly()" (input)="monthly.set($any($event.target).value)" inputmode="numeric"><b class="muted">MAD</b></span></label>
+          </div>
+          @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
+          <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+            <button type="button" class="btn btn-bank" [disabled]="busy() || !accId()" (click)="issue()">@if (busy()) { <span class="spin"></span> } Émettre la carte</button></div>
+        }
+      }
+
+      @if (m === 'deposit') {
+        <label class="col" style="gap:6px"><span class="lbl">Compte</span><span class="field">
+          <select [value]="accId()" (change)="accId.set($any($event.target).value)" style="border:0;background:transparent;font:inherit;font-size:15px;width:100%;outline:0">
+            @for (a of file()?.accounts ?? []; track a.id) { <option [value]="a.id">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · ••• {{ a.number.slice(-4) }} · {{ mad(a.balanceMinor) }}</option> }
+          </select></span></label>
+        <label class="col" style="gap:6px"><span class="lbl">Montant déposé en espèces</span><span class="field focus-bank" style="height:58px"><input class="num" [value]="amount()" (input)="amount.set($any($event.target).value)" inputmode="decimal" placeholder="0,00" style="font-size:22px;font-weight:600"><b class="muted">MAD</b></span></label>
+        @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
+        <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+          <button type="button" class="btn btn-bank" [disabled]="busy() || !amountMinor()" (click)="doDeposit()">@if (busy()) { <span class="spin"></span> } Déposer {{ amountMinor() ? mad(amountMinor()!) : '' }}</button></div>
+      }
+
+      @if (m === 'block-client') {
+        <span class="muted" style="font-size:14px;line-height:1.5">Le client ne pourra plus se connecter à son application. Ses cartes ne sont pas bloquées automatiquement : bloquez-les une par une si besoin. Seul un administrateur pourra le débloquer.</span>
+        @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
+        <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+          <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="blockClient()">@if (busy()) { <span class="spin"></span> } Bloquer le client</button></div>
+      }
+
+      @if (cardOf(m); as c) {
+        <span class="muted" style="font-size:14px;line-height:1.5">La carte <b class="num" style="color:var(--a900)">{{ c.maskedPan }}</b> refusera tout paiement (motif « Carte bloquée »). Le blocage est réversible.</span>
+        @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
+        <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+          <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="block(c)">@if (busy()) { <span class="spin"></span> } Bloquer la carte</button></div>
+      }
+    </div>
+  </div>
+}

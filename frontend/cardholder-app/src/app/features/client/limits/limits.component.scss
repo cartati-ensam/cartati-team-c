@@ -1,0 +1,4 @@
+.lim { padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.bar { height: 10px; border-radius: 5px; background: rgba(31, 20, 24, .1); overflow: hidden; }
+.bar > div { height: 100%; border-radius: 5px; transition: width 420ms var(--e-out); }
+input[type=range] { width: 100%; accent-color: var(--a600); height: 28px; }

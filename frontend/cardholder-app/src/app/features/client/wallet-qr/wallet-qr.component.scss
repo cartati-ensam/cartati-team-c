@@ -1,0 +1,8 @@
+.mscroll { color: #fff; }
+.qr-page { max-width: 480px; margin: 0 auto; min-height: 100%; display: flex; flex-direction: column; align-items: center; padding: 20px 20px 28px; gap: 18px; }
+.close { width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, .1); color: #fff; }
+.frame { position: relative; width: 300px; height: 300px; margin-top: 6px; color: var(--a400); transition: color 240ms; flex: none; }
+.frame.amber { color: #F59E0B; }
+.qring { transition: stroke-dashoffset 1s linear; }
+.qbox { position: absolute; inset: 22px; border-radius: 24px; background: #fff; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 60px 6px rgba(255, 255, 255, .25); animation: pop 520ms cubic-bezier(.34, 1.56, .64, 1); }
+.det { align-self: stretch; border-radius: 20px; background: rgba(255, 255, 255, .08); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; }

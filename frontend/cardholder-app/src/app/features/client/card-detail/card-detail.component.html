@@ -1,0 +1,134 @@
+<div class="mscroll">
+  <div class="mpage" style="padding-bottom:32px">
+    <header class="mhead">
+      <a routerLink="/cartes" class="glass back-btn" aria-label="Retour"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
+      <b style="font-size:18px">{{ title() }}</b>
+    </header>
+
+    @if (notFound()) {
+      <div class="glass empty">Carte introuvable.<a routerLink="/cartes" class="btn btn-bank" style="text-decoration:none">Mes cartes</a></div>
+    }
+
+    @if (card(); as c) {
+      <div class="col" style="align-items:center;gap:10px">
+        <button class="flip" type="button" (click)="back.set(!back())" [attr.aria-label]="back() ? 'Voir le recto de la carte' : 'Retourner la carte'">
+          <div class="flip-in" [class.back]="back()">
+            <div class="cv face {{ cls() }}">
+              <span class="cv-veil"></span>
+              @if (status() === 'OPPOSED') { <span class="cv-band">EN OPPOSITION</span> }
+              <span class="badge stb {{ meta().badge }}" style="height:22px;font-size:11px">{{ meta().label }}</span>
+              <div class="row" style="gap:10px;position:relative;z-index:1"><span class="chip"></span>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" opacity=".85" aria-hidden="true"><path d="M8 8a6 6 0 0 1 0 8M12 5a10 10 0 0 1 0 14M16 2.5a13 13 0 0 1 0 19"/></svg>
+                <span class="cv-tag">{{ tag() }}</span>
+              </div>
+              <span class="cv-pan" style="position:relative;z-index:1;text-align:left">{{ pan() }}</span>
+              <div class="row" style="justify-content:space-between;align-items:flex-end;position:relative;z-index:1">
+                <div class="row" style="gap:22px;text-align:left;align-items:flex-start">
+                  <div class="col" style="gap:2px"><span class="cv-meta">Titulaire</span><span class="cv-val">{{ (c.holderName ?? '').toUpperCase() }}</span></div>
+                  <div class="col" style="gap:2px"><span class="cv-meta">{{ metaLV().label }}</span><span class="cv-val">{{ metaLV().value }}</span></div>
+                </div>
+                <span class="cv-mark">CARTATI</span>
+              </div>
+            </div>
+            <div class="cv face face-back {{ productCls() }}" style="padding:0;justify-content:flex-start">
+              <div style="height:40px;background:#0A0F2B;margin-top:22px"></div>
+              <span style="margin:18px 22px 0;font-size:12px;opacity:.8;text-align:left;line-height:1.5">Le numéro complet et le CVV ne sont jamais affichés dans l'application.</span>
+              <span class="cv-val" style="margin:auto 22px 18px;text-align:left">{{ accountLabel() }}</span>
+            </div>
+          </div>
+        </button>
+        <span class="muted" style="font-size:12px">Touchez la carte pour la retourner</span>
+      </div>
+
+      @if (suspect() && c.status === 'ACTIVE') {
+        <div class="suspect" role="alert">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none" aria-hidden="true"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17h.01"/></svg>
+          <span>Vous ne reconnaissez pas une opération ? <b>Bloquez la carte</b> ci-dessous tout de suite (réversible), puis faites opposition si elle est perdue ou volée.</span>
+        </div>
+      }
+      <section class="glass" style="padding:4px">
+        <div class="act" style="border-top:0;cursor:default">
+          <span class="i"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--a600)" stroke-width="1.8" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+          <div class="col grow"><b style="font-size:15px">Bloquer temporairement</b><span class="muted" style="font-size:12px">{{ blockSub() }}</span></div>
+          <button type="button" role="switch" class="sw" [class.on]="c.status === 'BLOCKED'" [attr.aria-checked]="c.status === 'BLOCKED'" aria-label="Bloquer la carte"
+            [disabled]="busy() || !canToggle()" (click)="toggleBlock()"><i></i></button>
+        </div>
+        @if (c.productType !== 'VIRTUAL') {
+          <a class="act" [routerLink]="['/cartes', c.id, 'plafonds']">
+            <span class="i"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--a600)" stroke-width="1.8" aria-hidden="true"><path d="M4 20h16M7 16V9M12 16V5M17 16v-4"/></svg></span>
+            <div class="col grow" style="gap:6px"><b style="font-size:15px">Plafonds</b>
+              @if (limits(); as l) {
+                @if (l.usage) {
+                  <div class="bar"><div [style.width.%]="pct(l.usage.todayMinor, l.dailyLimitMinor)"></div></div>
+                  <span class="num muted" style="font-size:11px">{{ units(l.usage.todayMinor) }} / {{ units(l.dailyLimitMinor) }} MAD aujourd'hui</span>
+                } @else {
+                  <span class="num muted" style="font-size:11px">{{ units(l.dailyLimitMinor) }} MAD / jour · {{ units(l.monthlyLimitMinor) }} MAD / mois</span>
+                }
+              }
+            </div>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--ink-2)" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </a>
+        }
+        @if (c.productType === 'PREPAID') {
+          <a class="act" [routerLink]="['/cartes', c.id, 'recharger']">
+            <span class="i"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--a600)" stroke-width="1.8" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span>
+            <div class="col grow"><b style="font-size:15px">Recharger</b><span class="muted" style="font-size:12px">Depuis votre compte courant</span></div>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--ink-2)" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>
+          </a>
+        }
+        @if (c.productType !== 'VIRTUAL') {
+          <button type="button" class="act" [disabled]="busy() || (!c.walletToken && status() !== 'ACTIVE')" (click)="wallet()">
+            <span class="i"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--a600)" stroke-width="1.8" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg></span>
+            <div class="col grow"><b style="font-size:15px">{{ c.walletToken ? 'Dans le portefeuille' : 'Ajouter au portefeuille' }}</b>
+              <span class="muted" style="font-size:12px">{{ c.walletToken ? 'Jeton •••• ' + c.walletToken.replace('tok_', '') + ' · ouvrir' : 'Payer par QR, sans le vrai numéro' }}</span></div>
+            <span class="badge" style="background:var(--a-soft);color:var(--a600);height:22px;font-size:10px">Bonus</span>
+          </button>
+        }
+      </section>
+
+      @if (c.status !== 'OPPOSED' && c.status !== 'CLOSED') {
+        <section class="danger">
+          <span class="lbl" style="color:#991B1B">Zone de danger</span>
+          <span style="font-size:13px;color:#7F1D1D">Carte perdue ou volée ? L'opposition est définitive.</span>
+          <button type="button" class="btn btn-danger-ghost" (click)="openSheet()">Faire opposition…</button>
+        </section>
+      }
+
+      <section class="glass" style="padding:14px 16px;display:flex;flex-direction:column">
+        <b style="font-size:15px;margin-bottom:4px">Dernières opérations de cette carte</b>
+        @if (opsError(); as e) { <span class="muted" style="font-size:13px;padding:8px 0">{{ e }}</span> }
+        @for (o of ops() ?? []; track o.id) { <app-op-row [op]="o" /> }
+        @if (ops()?.length === 0) { <span class="muted" style="font-size:13px;padding:8px 0">Aucune opération sur cette carte.</span> }
+      </section>
+    } @else {
+      @if (!notFound()) { <div class="skel" style="aspect-ratio:1.586;border-radius:18px;max-width:330px;width:100%;align-self:center"></div> }
+    }
+  </div>
+</div>
+
+@if (sheet()) {
+  <div class="sheet-backdrop" (click)="closeSheet()" (keydown.escape)="closeSheet()" tabindex="-1">
+    <div class="sheet" role="dialog" aria-modal="true" aria-label="Faire opposition" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()" tabindex="-1">
+      <span class="grip"></span>
+      <span class="lbl" style="color:#991B1B">Étape {{ step() }} sur 2</span>
+      @if (step() === 1) {
+        <b style="font-size:20px">Faire opposition sur cette carte ?</b>
+        <span class="muted" style="font-size:14px;line-height:1.5">Utilisez-la si la carte est <b>perdue ou volée</b>. Contrairement au blocage, l'opposition est <b>définitive</b> : la carte ne pourra plus jamais être utilisée et votre agent devra en émettre une nouvelle.</span>
+        <div class="seg-wrap" role="radiogroup" aria-label="Motif">
+          <button type="button" class="seg" [class.on]="reason() === 'Carte perdue'" (click)="reason.set('Carte perdue')">Perdue</button>
+          <button type="button" class="seg" [class.on]="reason() === 'Carte volée'" (click)="reason.set('Carte volée')">Volée</button>
+        </div>
+        <div class="row" style="gap:10px"><button type="button" class="btn btn-white grow" (click)="closeSheet()">Annuler</button><button type="button" class="btn btn-danger grow" (click)="step.set(2)">Continuer</button></div>
+      } @else {
+        <b style="font-size:20px">Confirmez l'opposition</b>
+        <span class="muted" style="font-size:14px">Carte <b class="num">{{ pan() }}</b> · {{ reason().toLowerCase() }}</span>
+        <label class="row" style="gap:10px;align-items:flex-start;font-size:14px;min-height:44px;cursor:pointer">
+          <input type="checkbox" [checked]="ack()" (change)="ack.set($any($event.target).checked)" style="width:20px;height:20px;margin-top:2px;accent-color:#B91C1C">
+          Je comprends que cette action est définitive.
+        </label>
+        <div class="row" style="gap:10px"><button type="button" class="btn btn-white grow" (click)="closeSheet()">Annuler</button>
+          <button type="button" class="btn btn-danger grow" [disabled]="!ack() || busy()" (click)="oppose()">@if (busy()) { <span class="spin"></span> } Faire opposition</button></div>
+      }
+    </div>
+  </div>
+}

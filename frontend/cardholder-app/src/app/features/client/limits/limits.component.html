@@ -1,0 +1,33 @@
+<div class="mscroll">
+  <div class="mpage" style="padding-bottom:28px">
+    <header class="mhead">
+      <a [routerLink]="['/cartes', id()]" class="glass back-btn" aria-label="Retour"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
+      <div class="col"><b style="font-size:18px">Plafonds</b><span class="num muted" style="font-size:12px">{{ subtitle() }}</span></div>
+    </header>
+    @if (error(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+    @if (limits()) {
+      @for (l of views(); track l.key) {
+        <section class="glass lim">
+          <div class="row" style="justify-content:space-between;align-items:baseline"><b style="font-size:16px">{{ l.title }}</b><span class="muted" style="font-size:12px">{{ l.reset }}</span></div>
+          @if (l.usedMad !== null) {
+            <div class="col" style="gap:6px">
+              <div class="bar"><div [style.width.%]="pct(l)" [style.background]="pct(l) > 85 ? '#D97706' : 'var(--a600)'"></div></div>
+              <span class="num" style="font-size:13px"><b>{{ fmt(l.usedMad) }}</b> / {{ fmt(value(l.key)) }} MAD {{ l.when }}</span>
+            </div>
+          }
+          <label class="col" style="gap:6px;padding-top:6px;border-top:1px solid rgba(31,20,24,.07)">
+            <span class="lbl">Nouveau plafond</span>
+            <span class="field focus-bank" style="height:50px"><input class="num" [value]="fmt(value(l.key))" (change)="onInput(l, $event)" inputmode="numeric" style="font-size:20px;font-weight:600" [attr.aria-label]="l.title + ' en MAD'"><b class="muted">MAD</b></span>
+            <input type="range" [min]="l.minMad" [max]="l.maxMad" [step]="l.step" [value]="value(l.key)" (input)="onSlide(l, $event)" [attr.aria-label]="l.title">
+            <span class="num muted row" style="justify-content:space-between;font-size:11px"><span>{{ fmt(l.minMad) }}</span><span>max autorisé par la banque {{ fmt(l.maxMad) }} MAD</span></span>
+          </label>
+        </section>
+      }
+      @if (invalid()) { <span class="hint-err">Le plafond journalier ne peut pas dépasser le plafond mensuel.</span> }
+      <div class="info-box"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="flex:none" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>Un paiement qui dépasse le plafond est refusé avec le motif « Plafond dépassé ».</div>
+      <button type="button" class="btn btn-bank" style="height:52px" [disabled]="saving() || invalid() || !dirty()" (click)="save()">@if (saving()) { <span class="spin"></span> } Enregistrer</button>
+    } @else {
+      @if (!error()) { @for (i of [1, 2]; track i) { <div class="skel" style="height:200px;border-radius:24px"></div> } }
+    }
+  </div>
+</div>
