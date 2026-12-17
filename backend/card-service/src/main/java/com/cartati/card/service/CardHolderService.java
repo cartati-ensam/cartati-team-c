@@ -37,6 +37,12 @@ public class CardHolderService {
         }
     }
 
+    /** CRD-01: the cardholder of the logged-in user (X-User-Id). */
+    @Transactional(readOnly = true)
+    public CardHolder forUser(UUID userId) {
+        return holders.findByUserId(userId).orElseThrow(() -> CardHolderNotFoundException.forUser(userId));
+    }
+
     @Transactional(readOnly = true)
     public CardHolder get(UUID id) {
         return holders.findById(id).orElseThrow(() -> new CardHolderNotFoundException(id));

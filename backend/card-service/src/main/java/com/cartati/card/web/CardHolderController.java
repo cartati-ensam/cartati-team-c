@@ -48,6 +48,16 @@ public class CardHolderController {
                 .body(CardHolderResponse.from(holder));
     }
 
+    /**
+     * CRD-01 (CFL-76): the cardholder of the logged-in user. The app knows only the userId of its JWT; this is how
+     * it finds its cardholder, then its cards. 401 without X-User-Id, 404 if the user is not a cardholder.
+     * Declared before "/{id}": Spring prefers the literal path anyway.
+     */
+    @GetMapping("/me")
+    public CardHolderResponse me(@RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId) {
+        return CardHolderResponse.from(holders.forUser(Caller.userId(userId)));
+    }
+
     @GetMapping("/{id}")
     public CardHolderResponse get(@PathVariable UUID id) {
         return CardHolderResponse.from(holders.get(id));
