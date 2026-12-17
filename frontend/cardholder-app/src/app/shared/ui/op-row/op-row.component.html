@@ -1,0 +1,19 @@
+<a class="mrow" [routerLink]="['/operations', op().id]">
+  <span class="op-ico" [style.background]="icon().bg">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" [style.color]="icon().fg" aria-hidden="true"><path [attr.d]="icon().path"/></svg>
+  </span>
+  <div class="col grow" style="min-width:0;gap:3px">
+    <b class="ellipsis" style="font-size:14px">{{ op().merchantName }}</b>
+    <span class="row" style="gap:6px">
+      <span class="badge {{ meta().badge }}" style="height:20px;font-size:10px;padding:0 8px">
+        @if (op().status === 'EN_ATTENTE') { <span class="dot"></span> }
+        {{ statusLabel() }}
+      </span>
+      <span class="num" style="font-size:11px;color:var(--ink-2)">{{ when() }}</span>
+    </span>
+  </div>
+  <div class="col" style="align-items:flex-end;gap:3px">
+    <b class="num" style="font-size:14px;white-space:nowrap" [style.color]="amount().color" [style.text-decoration]="amount().struck ? 'line-through' : 'none'">{{ amount().text }}</b>
+    @if (op().balanceAfterMinor !== undefined && !amount().struck) { <span class="num" style="font-size:11px;color:var(--ink-2)">solde {{ after() }}</span> }
+  </div>
+</a>

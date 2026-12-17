@@ -1,0 +1,28 @@
+<div class="mscroll">
+  <div class="mpage">
+    <header class="row" style="justify-content:space-between"><h1 style="margin:0;font-size:26px;font-weight:500">Portefeuille</h1><span class="badge" style="background:var(--a-soft);color:var(--a700)">Bonus</span></header>
+    <div class="info-box" style="background:rgba(255,255,255,.6)"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="flex:none;color:var(--a600)" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><path d="M9 12l2 2 4-4"/></svg>
+      <span>Le vrai numéro de votre carte n'est jamais stocké sur ce téléphone. Chaque paiement utilise un jeton et un code à usage unique.</span></div>
+    @for (c of store.walletCards(); track c.id) {
+      <section class="glass" style="padding:12px;display:flex;flex-direction:column;gap:12px">
+        <app-card-visual [card]="c" [wallet]="true" />
+        <div class="row" style="gap:10px">
+          @if (usable(c)) {
+            <a class="btn btn-bank grow" [routerLink]="['/portefeuille', c.id, 'qr']" style="text-decoration:none;height:50px"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 18h3v3h-3z"/></svg>Payer</a>
+          } @else {
+            <span class="btn btn-white grow" style="height:50px;cursor:default;opacity:.7">Carte indisponible</span>
+          }
+          <button type="button" class="btn btn-white" [attr.aria-label]="'Retirer la carte •••• ' + c.maskedPan.slice(-4) + ' du portefeuille'" style="width:50px;padding:0;height:50px" [disabled]="busy() === c.id" (click)="remove(c)">
+            @if (busy() === c.id) { <span class="spin"></span> } @else {
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+            }
+          </button>
+        </div>
+      </section>
+    } @empty {
+      @if (store.cards()) { <div class="glass empty">Aucune carte dans le portefeuille.</div> }
+      @else { <div class="skel" style="aspect-ratio:1.586;border-radius:18px"></div> }
+    }
+    <a routerLink="/cartes" class="btn btn-ghost" style="text-decoration:none;border-style:dashed">+ Ajouter une carte au portefeuille</a>
+  </div>
+</div>

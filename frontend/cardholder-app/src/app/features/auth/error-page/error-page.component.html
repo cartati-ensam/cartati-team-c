@@ -1,0 +1,21 @@
+<div class="scene-bank pal-violet wrap">
+  <section class="glass box">
+    <span class="lbl">/{{ kind() }}</span>
+    @if (kind() === '403') {
+      <div class="art">
+        <div class="cv cv-classic st-blo" style="width:200px;position:absolute;left:0;top:10px;transform:rotate(-6deg)"><span class="cv-veil"></span><div class="row" style="gap:8px;position:relative;z-index:1"><span class="chip" style="width:28px;height:21px"></span></div></div>
+        <span class="lock"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" style="color:var(--a700)" stroke-width="1.8" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg></span>
+      </div>
+      <h1>Accès refusé</h1>
+      <span class="muted msg">Votre rôle ne permet pas d'ouvrir cette page. Si vous pensez qu'il s'agit d'une erreur, contactez votre administrateur.</span>
+    } @else {
+      <span class="num big">404</span>
+      <h1>Page introuvable</h1>
+      <span class="muted msg">Cette adresse n'existe pas ou a été déplacée. Vérifiez le lien ou revenez à l'accueil.</span>
+    }
+    <div class="row" style="gap:10px;margin-top:6px">
+      <button class="btn btn-white" (click)="back()">Retour</button>
+      <a class="btn btn-bank" [routerLink]="home()" style="text-decoration:none">Aller à mon accueil</a>
+    </div>
+  </section>
+</div>

@@ -1,0 +1,8 @@
+:host { display: contents; }
+.ident { padding: 24px 26px; display: flex; flex-wrap: wrap; gap: 20px; align-items: center; }
+.big-av { width: 64px; height: 64px; border-radius: 50%; background: linear-gradient(135deg, var(--a400), var(--a500)); display: flex; align-items: center; justify-content: center; font-size: 22px; font-weight: 600; flex: none; }
+.blockc { background: rgba(255, 255, 255, .08); color: #FECACA; border: 1px solid rgba(248, 113, 113, .4); }
+.sm { min-height: 36px; font-size: 13px; padding: 0 14px; }
+.g2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.prod { border-radius: 16px; padding: 12px; display: flex; gap: 10px; align-items: center; cursor: pointer; font: inherit; text-align: left; background: #fff; border: 1px solid rgba(31, 20, 24, .12); color: inherit; }
+.prod.on { background: var(--a100); border: 2px solid var(--a600); }

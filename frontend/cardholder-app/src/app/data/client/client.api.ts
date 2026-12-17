@@ -1,0 +1,328 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable, map } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { AuthService } from '../../core/auth/auth.service';
+import { formatAmount, uuid } from '../../core/format';
+import {
+  Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
+} from '../../core/models/bank.model';
+import { missingEndpoint } from '../missing-endpoint';
+import { HOUR, MockBank } from '../mock-bank';
+import { mockDelay, mockError } from '../mock-delay';
+
+export interface Page<T> { content: T[]; totalElements: number; totalPages: number; number: number; size: number }
+export interface OperationQuery { type: OperationFilter; cardId?: string; page: number; size: number }
+export interface TopupResult { card: Card; account: Account }
+
+/**
+ * Bounds until card-service exposes them (CRD-05). Max values = max-daily-minor / max-monthly-minor of card-service
+ * application.yml; card-service has no minimum, the UI uses 100 MAD so a slider cannot reach 0.
+ */
+export const DEFAULT_BOUNDS = { dailyMin: 10000, dailyMax: 5000000, monthlyMin: 10000, monthlyMax: 20000000 };
+
+/**
+ * Cardholder space (role CLIENT).
+ * card-service (P6 Soufiane): cards, limits, history, virtual cards, wallet.
+ * issuer-service (P5 Btissam): balances, prepaid top-up, pending OTP.
+ */
+export abstract class ClientApi {
+  abstract me(): Observable<Cardholder>;
+  abstract accounts(holderId: string): Observable<Account[]>;
+  abstract cards(holderId: string): Observable<Card[]>;
+  abstract card(cardId: string): Observable<Card>;
+  abstract block(cardId: string): Observable<Card>;
+  abstract unblock(cardId: string): Observable<Card>;
+  abstract oppose(cardId: string, reason: string): Observable<Card>;
+  abstract limits(cardId: string): Observable<CardLimits>;
+  abstract updateLimits(cardId: string, dailyLimitMinor: number, monthlyLimitMinor: number): Observable<CardLimits>;
+  abstract operations(holderId: string, query: OperationQuery): Observable<Page<Operation>>;
+  abstract operation(operationId: string): Observable<Operation>;
+  abstract pendingOtp(): Observable<OtpChallenge | null>;
+  abstract createVirtual(holderId: string, request: VirtualCardRequest): Observable<VirtualCardReveal>;
+  abstract topup(cardId: string, amountMinor: number, sourceAccountId: string): Observable<TopupResult>;
+  abstract addToWallet(cardId: string): Observable<Card>;
+  abstract removeFromWallet(cardId: string): Observable<Card>;
+  abstract walletQr(cardId: string): Observable<WalletQr>;
+}
+
+@Injectable()
+export class HttpClientApi extends ClientApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.gatewayBaseUrl}/api`;
+
+  me(): Observable<Cardholder> {
+    // TODO(MISSING-ENDPOINT: CRD-01) the cardholder of the logged-in user (X-User-Id) is not exposed.
+    return missingEndpoint('CRD-01', 'GET /api/cardholders/me');
+  }
+
+  accounts(holderId: string): Observable<Account[]> {
+    // TODO(MISSING-ENDPOINT: ISS-02) accounts and balances of a holder.
+    return missingEndpoint('ISS-02', `GET /api/issuer/accounts?holderId=${holderId}`);
+  }
+
+  /** Exists: GET /api/cardholders/{id}/cards */
+  cards(holderId: string): Observable<Card[]> {
+    return this.http.get<Card[]>(`${this.base}/cardholders/${holderId}/cards`);
+  }
+
+  /** Exists: GET /api/cards/{id} */
+  card(cardId: string): Observable<Card> {
+    return this.http.get<Card>(`${this.base}/cards/${cardId}`);
+  }
+
+  /** Exists: POST /api/cards/{id}/block */
+  block(cardId: string): Observable<Card> {
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/block`, { reason: 'Blocage par le porteur' });
+  }
+
+  /** Exists: POST /api/cards/{id}/unblock */
+  unblock(cardId: string): Observable<Card> {
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/unblock`, { reason: 'Déblocage par le porteur' });
+  }
+
+  /** Exists: POST /api/cards/{id}/oppose (final) */
+  oppose(cardId: string, reason: string): Observable<Card> {
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/oppose`, { reason });
+  }
+
+  /** Exists: GET /api/cards/{id}/limits. Bounds (CRD-05) and usage (ISS-05) are not returned yet: defaults are used. */
+  limits(cardId: string): Observable<CardLimits> {
+    // TODO(MISSING-ENDPOINT: CRD-05) bounds; TODO(MISSING-ENDPOINT: ISS-05) amount spent today / this month.
+    return this.http.get<CardLimits>(`${this.base}/cards/${cardId}/limits`).pipe(map((l) => ({ ...l, bounds: l.bounds ?? DEFAULT_BOUNDS })));
+  }
+
+  /** Exists: PUT /api/cards/{id}/limits */
+  updateLimits(cardId: string, dailyLimitMinor: number, monthlyLimitMinor: number): Observable<CardLimits> {
+    return this.http.put<CardLimits>(`${this.base}/cards/${cardId}/limits`, { dailyLimitMinor, monthlyLimitMinor });
+  }
+
+  operations(holderId: string, query: OperationQuery): Observable<Page<Operation>> {
+    // TODO(MISSING-ENDPOINT: CRD-02) card history (fed by card.operation.recorded).
+    return missingEndpoint('CRD-02', `GET /api/cardholders/${holderId}/operations?type=${query.type}&page=${query.page}`);
+  }
+
+  operation(operationId: string): Observable<Operation> {
+    // TODO(MISSING-ENDPOINT: CRD-02)
+    return missingEndpoint('CRD-02', `GET /api/operations/${operationId}`);
+  }
+
+  pendingOtp(): Observable<OtpChallenge | null> {
+    // TODO(MISSING-ENDPOINT: ISS-06) the code of a pending 3-D Secure challenge, for the logged-in holder.
+    return missingEndpoint('ISS-06', 'GET /api/issuer/otp/pending');
+  }
+
+  createVirtual(_holderId: string, request: VirtualCardRequest): Observable<VirtualCardReveal> {
+    // TODO(MISSING-ENDPOINT: CRD-03)
+    return missingEndpoint('CRD-03', `POST /api/cards/virtual (validity ${request.validity})`);
+  }
+
+  topup(cardId: string): Observable<TopupResult> {
+    // TODO(MISSING-ENDPOINT: ISS-03)
+    return missingEndpoint('ISS-03', `POST /api/issuer/prepaid/${cardId}/topup`);
+  }
+
+  addToWallet(cardId: string): Observable<Card> {
+    // TODO(MISSING-ENDPOINT: CRD-06)
+    return missingEndpoint('CRD-06', `POST /api/cards/${cardId}/wallet`);
+  }
+
+  removeFromWallet(cardId: string): Observable<Card> {
+    // TODO(MISSING-ENDPOINT: CRD-06)
+    return missingEndpoint('CRD-06', `DELETE /api/cards/${cardId}/wallet`);
+  }
+
+  walletQr(cardId: string): Observable<WalletQr> {
+    // TODO(MISSING-ENDPOINT: TOK-01) one-time token + cryptogram, read by the merchant terminal (A-06).
+    return missingEndpoint('TOK-01', `POST /api/tokens (cardId ${cardId})`);
+  }
+}
+
+@Injectable()
+export class MockClientApi extends ClientApi {
+  private readonly bank = inject(MockBank);
+  private readonly auth = inject(AuthService);
+
+  me(): Observable<Cardholder> {
+    const userId = this.auth.session()?.userId;
+    const holder = userId ? this.bank.holderOfUser(userId) : undefined;
+    return holder ? mockDelay(holder, 350) : mockError(404, 'NOT_FOUND', 'Aucun porteur lié à cet utilisateur.');
+  }
+
+  accounts(holderId: string): Observable<Account[]> {
+    return mockDelay(this.bank.accountsOf(holderId), 400);
+  }
+
+  cards(holderId: string): Observable<Card[]> {
+    return mockDelay(this.bank.cardsOf(holderId), 450);
+  }
+
+  card(cardId: string): Observable<Card> {
+    const card = this.bank.card(cardId);
+    return card ? mockDelay(card, 350) : mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+  }
+
+  block(cardId: string): Observable<Card> {
+    return this.changeStatus(cardId, 'BLOCKED');
+  }
+
+  unblock(cardId: string): Observable<Card> {
+    return this.changeStatus(cardId, 'ACTIVE');
+  }
+
+  oppose(cardId: string): Observable<Card> {
+    return this.changeStatus(cardId, 'OPPOSED');
+  }
+
+  limits(cardId: string): Observable<CardLimits> {
+    const l = this.bank.limits.get(cardId);
+    return l ? mockDelay({ ...l, bounds: DEFAULT_BOUNDS }, 350) : mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+  }
+
+  updateLimits(cardId: string, dailyLimitMinor: number, monthlyLimitMinor: number): Observable<CardLimits> {
+    const l = this.bank.limits.get(cardId);
+    const b = DEFAULT_BOUNDS;
+    if (!l) {
+      return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+    }
+    if (dailyLimitMinor < b.dailyMin || dailyLimitMinor > b.dailyMax || monthlyLimitMinor < b.monthlyMin || monthlyLimitMinor > b.monthlyMax) {
+      return mockError(400, 'VALIDATION_ERROR', 'Plafond hors des limites autorisées par la banque.', 600);
+    }
+    if (dailyLimitMinor > monthlyLimitMinor) {
+      return mockError(400, 'VALIDATION_ERROR', 'Le plafond journalier ne peut pas dépasser le plafond mensuel.', 600);
+    }
+    Object.assign(l, { dailyLimitMinor, monthlyLimitMinor });
+    return mockDelay({ ...l, bounds: b }, 700);
+  }
+
+  operations(holderId: string, query: OperationQuery): Observable<Page<Operation>> {
+    const cardIds = new Set(this.bank.cardsOf(holderId).map((c) => c.id));
+    const types: Record<OperationFilter, string[]> = {
+      ALL: [], PAIEMENT: ['PAIEMENT'], REMBOURSEMENT: ['REMBOURSEMENT'], RECHARGE: ['RECHARGE', 'DEPOT'], ANNULATION: ['ANNULATION']
+    };
+    const all = this.bank.operations.filter((o) => cardIds.has(o.cardId) && (!query.cardId || o.cardId === query.cardId)
+      && (query.type === 'ALL' || types[query.type].includes(o.type)));
+    const start = query.page * query.size;
+    return mockDelay({ content: all.slice(start, start + query.size), totalElements: all.length,
+      totalPages: Math.max(1, Math.ceil(all.length / query.size)), number: query.page, size: query.size }, 600);
+  }
+
+  operation(operationId: string): Observable<Operation> {
+    const op = this.bank.operations.find((o) => o.id === operationId);
+    return op ? mockDelay(op, 350) : mockError(404, 'NOT_FOUND', 'Opération introuvable.');
+  }
+
+  pendingOtp(): Observable<OtpChallenge | null> {
+    // The pending challenge of the demo: the TechStore payment waiting for its code (the merchant-web demo terminal accepts 123456).
+    const pending = this.bank.operations.find((o) => o.status === 'EN_ATTENTE' || o.status === 'OTP_REQUIRED');
+    if (!pending) {
+      return mockDelay(null, 300);
+    }
+    if (Date.now() - this.bank.otpCreatedAt > 170000) {
+      this.bank.otpCreatedAt = Date.now();
+    }
+    return mockDelay<OtpChallenge>({
+      transactionId: pending.transactionId, code: this.bank.otpCode, merchantName: pending.merchantName,
+      amountMinor: pending.amountMinor, maskedPan: pending.maskedPan, expiresAt: new Date(this.bank.otpCreatedAt + 180000).toISOString()
+    }, 400);
+  }
+
+  createVirtual(holderId: string, request: VirtualCardRequest): Observable<VirtualCardReveal> {
+    const courant = this.bank.accountsOf(holderId).find((a) => a.type === 'COURANT');
+    if (!courant) {
+      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Aucun compte courant pour adosser la carte virtuelle.');
+    }
+    if (request.maxAmountMinor <= 0 || request.maxAmountMinor > courant.balanceMinor - courant.reservedMinor) {
+      return mockError(400, 'VALIDATION_ERROR', `Montant maximum invalide (disponible : ${formatAmount(courant.balanceMinor - courant.reservedMinor)} MAD).`, 700);
+    }
+    const hours = { ONCE: 24, H1: 1, H6: 6, H24: 24 }[request.validity];
+    const validUntil = new Date(Date.now() + hours * HOUR);
+    const { pan, masked } = this.bank.newPan();
+    const holder = this.bank.holder(holderId);
+    const card: Card = {
+      id: this.bank.nextId('ca4d2000'), holderId, productType: 'VIRTUAL', maskedPan: masked, expiryMonth: validUntil.getMonth() + 1,
+      expiryYear: validUntil.getFullYear(), status: 'ACTIVE', accountId: courant.id, createdAt: new Date().toISOString(),
+      holderName: holder ? `${holder.firstName} ${holder.lastName}` : undefined, validUntil: validUntil.toISOString(),
+      singleUse: request.validity === 'ONCE', used: false, maxAmountMinor: request.maxAmountMinor, merchantName: request.merchantName
+    };
+    this.bank.cards.push(card);
+    this.bank.limits.set(card.id, { dailyLimitMinor: request.maxAmountMinor, monthlyLimitMinor: request.maxAmountMinor, usage: { todayMinor: 0, monthMinor: 0 } });
+    const cvv = String(100 + Math.floor(Math.random() * 900));
+    const pad = (n: number) => n.toString().padStart(2, '0');
+    return mockDelay<VirtualCardReveal>({ card, pan, cvv, expiry: `${pad(validUntil.getDate())}/${pad(validUntil.getMonth() + 1)} ${pad(validUntil.getHours())}:${pad(validUntil.getMinutes())}` }, 1100);
+  }
+
+  topup(cardId: string, amountMinor: number, sourceAccountId: string): Observable<TopupResult> {
+    const card = this.bank.card(cardId);
+    const prepaidAcc = card ? this.bank.accounts.find((a) => a.id === card.accountId) : undefined;
+    const source = this.bank.accounts.find((a) => a.id === sourceAccountId);
+    if (!card || card.productType !== 'PREPAID' || !prepaidAcc || !source) {
+      return mockError(404, 'NOT_FOUND', 'Carte prépayée ou compte source introuvable.');
+    }
+    if (card.status !== 'ACTIVE') {
+      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Carte bloquée ou en opposition : recharge impossible.');
+    }
+    const max = prepaidAcc.maxBalanceMinor ?? 500000;
+    if (amountMinor <= 0 || prepaidAcc.balanceMinor + amountMinor > max) {
+      return mockError(400, 'VALIDATION_ERROR', `Le solde dépasserait le maximum autorisé (${formatAmount(max)} MAD).`, 700);
+    }
+    if (source.balanceMinor - source.reservedMinor < amountMinor) {
+      return mockError(400, 'VALIDATION_ERROR', 'Solde insuffisant sur le compte source.', 700);
+    }
+    source.balanceMinor -= amountMinor;
+    prepaidAcc.balanceMinor += amountMinor;
+    card.balanceMinor = prepaidAcc.balanceMinor;
+    this.bank.addOperation({ cardId, maskedPan: card.maskedPan, transactionId: uuid(), type: 'RECHARGE', status: 'AUTORISEE', merchantName: 'Recharge prépayée',
+      amountMinor, signedMinor: amountMinor, balanceAfterMinor: prepaidAcc.balanceMinor, at: new Date().toISOString() });
+    return mockDelay({ card, account: prepaidAcc }, 900);
+  }
+
+  addToWallet(cardId: string): Observable<Card> {
+    const card = this.bank.card(cardId);
+    if (!card) {
+      return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+    }
+    if (card.status !== 'ACTIVE' || card.productType === 'VIRTUAL') {
+      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Seule une carte physique active peut être ajoutée au portefeuille.');
+    }
+    card.walletToken = card.walletToken ?? `tok_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    return mockDelay(card, 800);
+  }
+
+  removeFromWallet(cardId: string): Observable<Card> {
+    const card = this.bank.card(cardId);
+    if (!card) {
+      return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+    }
+    card.walletToken = undefined;
+    return mockDelay(card, 600);
+  }
+
+  walletQr(cardId: string): Observable<WalletQr> {
+    const card = this.bank.card(cardId);
+    if (!card?.walletToken) {
+      return mockError(404, 'NOT_FOUND', 'Carte absente du portefeuille.');
+    }
+    if (card.status !== 'ACTIVE') {
+      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Carte bloquée : paiement par QR impossible.');
+    }
+    const cryptogram = Math.random().toString(16).slice(2, 8);
+    // Same format as the merchant terminal mock (A-06): CTI1.<token>.cry_<one-time cryptogram>
+    return mockDelay({ payload: `CTI1.${card.walletToken}.cry_${cryptogram}`, expiresAt: new Date(Date.now() + 60000).toISOString() }, 500);
+  }
+
+  private changeStatus(cardId: string, status: Card['status']): Observable<Card> {
+    const card = this.bank.card(cardId);
+    if (!card) {
+      return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+    }
+    if (card.status === 'OPPOSED' || card.status === 'CLOSED') {
+      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Carte en opposition : action impossible.');
+    }
+    card.status = status;
+    if (status === 'OPPOSED') {
+      card.walletToken = undefined;
+    }
+    return mockDelay(card, 600);
+  }
+}

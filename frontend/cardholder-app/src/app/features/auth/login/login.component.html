@@ -1,0 +1,69 @@
+<div class="scene-bank pal-violet login">
+  <section class="glass-dark hero">
+    <div class="row" style="gap:12px">
+      <span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></span>
+      <b style="font-size:20px;letter-spacing:.08em">CARTATI</b><span style="font-size:13px;opacity:.7">Ma banque</span>
+    </div>
+    <div class="col" style="gap:14px;position:relative;z-index:1">
+      <h1>Votre banque, en verre et en clair.</h1>
+      <p>Solde, cartes, plafonds et cartes virtuelles : tout se pilote depuis votre application.</p>
+    </div>
+    <div class="cv cv-prepaid deco" aria-hidden="true">
+      <div class="row" style="gap:10px;position:relative;z-index:1"><span class="chip"></span><span class="cv-tag">Classique</span></div>
+      <span class="cv-pan" style="position:relative;z-index:1;font-size:16px">4970 10•• •••• 1234</span>
+      <div class="row" style="justify-content:space-between;position:relative;z-index:1"><span class="cv-val">12/29</span><span class="cv-mark">CARTATI</span></div>
+    </div>
+    <span style="font-size:12px;opacity:.55;position:relative;z-index:1">Projet pédagogique ENSA · aucune valeur réelle</span>
+  </section>
+
+  <!-- S-01M: mobile header -->
+  <div class="mhero" aria-hidden="true">
+    <div class="row" style="gap:10px"><span class="logo sm"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></span><b style="font-size:18px;letter-spacing:.08em">CARTATI</b></div>
+    <div class="stack">
+      <div class="cv cv-classic c1"><div class="row" style="gap:8px;position:relative;z-index:1"><span class="chip" style="width:32px;height:24px"></span></div><span class="cv-pan" style="position:relative;z-index:1;font-size:14px">4970 10•• •••• 1234</span><span class="cv-mark" style="position:relative;z-index:1;align-self:flex-end">CARTATI</span></div>
+      <div class="cv cv-prepaid c2"><div class="row" style="gap:8px;position:relative;z-index:1"><span class="chip" style="width:32px;height:24px"></span></div><span class="cv-pan" style="position:relative;z-index:1;font-size:13px">4970 10•• •••• 5871</span><span class="cv-mark" style="position:relative;z-index:1;align-self:flex-end">CARTATI</span></div>
+    </div>
+    <div class="col" style="gap:4px"><span class="mh1">Votre banque, dans votre poche.</span><span class="muted" style="font-size:14px">Connectez-vous pour voir vos cartes et votre solde.</span></div>
+  </div>
+
+  <form class="glass form" (submit)="submit($event)" novalidate>
+    <div class="col" style="gap:6px"><h2>Connexion</h2><span class="muted sub" style="font-size:14px">Accédez à votre espace bancaire</span></div>
+    @if (locked()) {
+      <div role="alert" class="locked">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <div class="col" style="gap:4px"><b style="font-size:15px">Compte verrouillé</b><span style="font-size:13px;line-height:1.45">5 tentatives de connexion échouées ou compte bloqué. Pour votre sécurité, votre compte est bloqué. Contactez votre agent bancaire pour le déverrouiller.</span></div>
+      </div>
+    }
+    @if (otherError(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+    <label class="col" style="gap:6px"><span class="lbl">Numéro de téléphone</span>
+      <span class="field" [class.err]="phoneErr()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-2)" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></svg>
+        <input class="num" inputmode="tel" name="phone" [value]="phone()" (input)="phone.set($any($event.target).value)" [disabled]="locked()" placeholder="06 12 34 56 78" autocomplete="username">
+      </span>
+      @if (phoneErr()) { <span class="hint-err">Saisissez un numéro à 10 chiffres</span> }
+    </label>
+    <label class="col" style="gap:6px"><span class="lbl">Mot de passe</span>
+      <span class="field" [class.err]="credErr()" [class.focus-bank]="!credErr()">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-2)" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>
+        <input [type]="eye() ? 'text' : 'password'" name="password" [value]="pw()" (input)="pw.set($any($event.target).value)" [disabled]="locked()" placeholder="••••••••" autocomplete="current-password">
+        <button class="eye" type="button" [attr.aria-label]="eye() ? 'Masquer le mot de passe' : 'Afficher le mot de passe'" (click)="eye.set(!eye())">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </span>
+      @if (credErr()) { <span class="hint-err">Téléphone ou mot de passe incorrect · {{ 5 - fails() }} tentative(s) restante(s)</span> }
+    </label>
+    <button class="btn btn-bank" type="submit" style="height:54px;margin-top:6px;font-size:16px" [disabled]="locked() || loading()">
+      @if (loading()) { <span class="spin"></span> }
+      {{ locked() ? 'Compte verrouillé' : loading() ? 'Connexion…' : 'Se connecter' }}
+    </button>
+    <span class="muted" style="font-size:13px;text-align:center">Mot de passe oublié ? Contactez votre agent bancaire.</span>
+    @if (useMocks) {
+      <div class="demo">
+        <b>Comptes de démonstration</b>
+        @for (a of accounts; track a.phone) {
+          <button type="button" (click)="fill(a.phone, a.password)"><span>{{ a.label }}</span><span class="num">{{ a.phone }} · {{ a.password }}</span></button>
+        }
+      </div>
+    }
+  </form>
+</div>

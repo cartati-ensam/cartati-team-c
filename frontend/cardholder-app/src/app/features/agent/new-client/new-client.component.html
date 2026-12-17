@@ -1,0 +1,95 @@
+<app-bo-topbar title="Nouveau client" sub="Clients / Nouveau" />
+<div class="row" style="flex-wrap:wrap;gap:20px;align-items:flex-start">
+  <nav class="glass steps" aria-label="Étapes">
+    @for (s of stepList; track s.t; let i = $index) {
+      <div class="row" style="gap:12px;align-items:flex-start">
+        <div class="col" style="align-items:center">
+          <span class="mark" [style.background]="markBg(i + 1)" [style.color]="i + 1 <= step() || done() ? '#fff' : 'var(--ink-2)'">{{ i + 1 < step() || done() ? '✓' : i + 1 }}</span>
+          @if (i < 3) { <span style="width:2px;height:34px" [style.background]="i + 1 < step() || done() ? '#15803D' : 'rgba(31,20,24,.12)'"></span> }
+        </div>
+        <div class="col" style="padding-top:4px"><b style="font-size:14px" [style.opacity]="i + 1 <= step() ? 1 : .6">{{ s.t }}</b><span class="muted" style="font-size:12px">{{ s.d }}</span></div>
+      </div>
+    }
+  </nav>
+
+  <section class="glass main">
+    @if (outcome(); as o) {
+      <h1>Client créé</h1>
+      <div class="secret-box">
+        <span class="lbl" style="color:#92400E">Mot de passe provisoire · affiché une seule fois</span>
+        <div class="row" style="gap:12px;flex-wrap:wrap"><span class="num" style="font-size:26px;font-weight:600;letter-spacing:.08em;color:#451A03">{{ o.result.temporaryPassword }}</span>
+          <button type="button" class="btn btn-white" style="min-height:38px;padding:0 14px;font-size:13px" (click)="copy(o.result.temporaryPassword)">{{ copied() ? 'Copié' : 'Copier' }}</button></div>
+        <span style="font-size:13px">Remettez-le au client. Il devra le changer à sa première connexion. Il ne sera plus jamais affiché.</span>
+      </div>
+      <div class="grid3">
+        <div class="glass-2 sum"><span class="lbl">Client</span><b style="font-size:16px">{{ o.result.user.firstName }} {{ o.result.user.lastName }}</b><span class="num muted" style="font-size:13px">{{ fmtPhone(o.result.user.phoneNumber) }}</span></div>
+        <div class="glass-2 sum"><span class="lbl">Compte</span><b style="font-size:16px">{{ o.account ? (o.account.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant') + ' ••• ' + o.account.number.slice(-4) : 'Non ouvert' }}</b><span class="num muted" style="font-size:13px">{{ o.account ? 'solde ' + mad(o.account.balanceMinor) : '—' }}</span></div>
+        <div class="glass-2 sum"><span class="lbl">Carte</span><b style="font-size:16px">{{ o.card ? (o.card.productType === 'PREPAID' ? 'Prépayée' : 'Classique') : 'Non émise' }}</b><span class="num muted" style="font-size:13px">{{ o.card ? o.card.maskedPan : '—' }}</span></div>
+      </div>
+      @for (p of o.problems; track p) { <div class="info-box" style="background:rgba(254,243,199,.8);color:#78350F">{{ p }}</div> }
+      <div class="row" style="gap:10px;margin-top:auto;justify-content:flex-end">
+        <button type="button" class="btn btn-white" (click)="reset()">Créer un autre client</button>
+        <a class="btn btn-bank" [routerLink]="['/agent/clients', o.result.holder.id]" style="text-decoration:none">Ouvrir la fiche client</a>
+      </div>
+    } @else {
+      @switch (step()) {
+        @case (1) {
+          <h1>Identité du client</h1>
+          <div class="g2">
+            <label class="col" style="gap:6px"><span class="lbl">Prénom</span><span class="field" [class.err]="tried() && !first().trim()"><input [value]="first()" (input)="first.set($any($event.target).value)" maxlength="100" autocomplete="off"></span></label>
+            <label class="col" style="gap:6px"><span class="lbl">Nom</span><span class="field" [class.err]="tried() && !last().trim()"><input [value]="last()" (input)="last.set($any($event.target).value)" maxlength="100" autocomplete="off"></span></label>
+            <label class="col span2" style="gap:6px"><span class="lbl">Téléphone (identifiant de connexion)</span><span class="field focus-bank" [class.err]="tried() && !phoneOk()"><input class="num" inputmode="tel" [value]="phone()" (input)="phone.set($any($event.target).value)" placeholder="06 12 34 56 78" autocomplete="off"></span>
+              @if (tried() && !phoneOk()) { <span class="hint-err">Numéro de mobile marocain à 10 chiffres (05, 06 ou 07)</span> }</label>
+            <label class="col" style="gap:6px"><span class="lbl">CIN</span><span class="field" [class.err]="tried() && !cinOk()"><input class="num" [value]="cin()" (input)="cin.set($any($event.target).value)" placeholder="BE123456" maxlength="20" autocomplete="off"></span></label>
+            <label class="col" style="gap:6px"><span class="lbl">E-mail (optionnel)</span><span class="field" [class.err]="tried() && !emailOk()"><input type="email" [value]="email()" (input)="email.set($any($event.target).value)" autocomplete="off"></span></label>
+          </div>
+          <div class="info-box">Le mot de passe provisoire est généré par la banque à la création du client et affiché une seule fois, à la fin de cet assistant.</div>
+        }
+        @case (2) {
+          <h1>Ouvrir le compte</h1>
+          <div class="row" style="gap:14px;flex-wrap:wrap">
+            @for (a of accTypes; track a.key) {
+              <button type="button" class="opt" [class.on]="acc() === a.key" [attr.aria-pressed]="acc() === a.key" (click)="acc.set(a.key)">
+                <span class="cv {{ a.cls }}" style="width:64px;padding:0;border-radius:8px;box-shadow:none;flex:none" aria-hidden="true"></span>
+                <span class="col" style="gap:3px"><b style="font-size:16px">{{ a.t }}</b><span class="muted" style="font-size:13px">{{ a.d }}</span></span>
+              </button>
+            }
+          </div>
+          <label class="col" style="gap:6px;max-width:320px"><span class="lbl">Dépôt initial (optionnel)</span><span class="field" [class.err]="depositErr()"><input class="num" [value]="deposit()" (input)="deposit.set($any($event.target).value)" inputmode="decimal" placeholder="0,00"><b class="muted">MAD</b></span>
+            @if (depositErr(); as e) { <span class="hint-err">{{ e }}</span> }</label>
+        }
+        @case (3) {
+          <h1>Émettre la première carte</h1>
+          <div class="row" style="gap:18px;flex-wrap:wrap;align-items:center">
+            <div class="cv" [class.cv-prepaid]="acc() === 'PREPAYE'" [class.cv-classic]="acc() === 'COURANT'" style="width:300px">
+              <div class="row" style="gap:10px;position:relative;z-index:1"><span class="chip"></span><span class="cv-tag">{{ cardTag() }}</span></div>
+              <span class="cv-pan" style="position:relative;z-index:1;font-size:17px">4970 •••• •••• ••••</span>
+              <div class="row" style="justify-content:space-between;position:relative;z-index:1"><span class="cv-val">{{ (first() + ' ' + last()).toUpperCase() }}</span><span class="cv-mark">CARTATI</span></div>
+            </div>
+            <div class="g2 grow" style="min-width:240px">
+              <label class="col" style="gap:6px"><span class="lbl">Plafond journalier</span><span class="field" [class.err]="limitErr()"><input class="num" [value]="daily()" (input)="daily.set($any($event.target).value)" inputmode="numeric"><b class="muted">MAD</b></span></label>
+              <label class="col" style="gap:6px"><span class="lbl">Plafond mensuel</span><span class="field" [class.err]="limitErr()"><input class="num" [value]="monthly()" (input)="monthly.set($any($event.target).value)" inputmode="numeric"><b class="muted">MAD</b></span></label>
+              @if (limitErr(); as e) { <span class="hint-err span2">{{ e }}</span> }
+              <span class="muted span2" style="font-size:13px">Produit déterminé par le compte : {{ cardTag() }}. Numéro généré selon Luhn, CVV et expiration créés par la banque.</span>
+            </div>
+          </div>
+        }
+        @case (4) {
+          <h1>Récapitulatif</h1>
+          <div class="grid3">
+            <div class="glass-2 sum"><span class="lbl">Client</span><b style="font-size:16px">{{ first() }} {{ last() }}</b><span class="num muted" style="font-size:13px">{{ fmtPhone(phoneDigits()) }} · {{ cin().toUpperCase() }}</span></div>
+            <div class="glass-2 sum"><span class="lbl">Compte</span><b style="font-size:16px">{{ acc() === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }}</b><span class="num muted" style="font-size:13px">dépôt {{ mad(depositMinor() ?? 0) }}</span></div>
+            <div class="glass-2 sum"><span class="lbl">Carte</span><b style="font-size:16px">{{ cardTag() }}</b><span class="num muted" style="font-size:13px">{{ daily() }} / {{ monthly() }} MAD</span></div>
+          </div>
+          <span class="muted" style="font-size:14px">Le client recevra ses accès en agence (mot de passe provisoire). Le numéro complet de la carte ne sera jamais affiché à l'agent.</span>
+          @if (error(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+        }
+      }
+      <div class="row" style="gap:10px;margin-top:auto;justify-content:flex-end">
+        <button type="button" class="btn btn-white" (click)="back()" [disabled]="step() === 1 || creating()">Précédent</button>
+        @if (step() < 4) { <button type="button" class="btn btn-bank" (click)="next()">Continuer</button> }
+        @else { <button type="button" class="btn btn-bank" (click)="create()" [disabled]="creating()">@if (creating()) { <span class="spin"></span> } Créer le client</button> }
+      </div>
+    }
+  </section>
+</div>

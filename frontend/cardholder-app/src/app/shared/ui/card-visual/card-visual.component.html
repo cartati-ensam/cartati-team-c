@@ -1,0 +1,14 @@
+<div class="cv {{ cls() }}" [class.mini]="mini()" [attr.aria-label]="aria()" role="img">
+  <span class="cv-veil"></span>
+  @if (status() === 'OPPOSED') { <span class="cv-band">EN OPPOSITION</span> }
+  @if (badge()) { <span class="badge stb {{ meta().badge }}" style="height:22px;font-size:11px">{{ meta().label }}</span> }
+  <div class="row" style="gap:10px;position:relative;z-index:1"><span class="chip"></span><span class="cv-tag">{{ tag() }}</span></div>
+  <span class="cv-pan" style="position:relative;z-index:1">{{ pan() }}</span>
+  <div class="row" style="justify-content:space-between;align-items:flex-end;position:relative;z-index:1">
+    <div class="col" style="gap:2px">
+      @if (holder() && card().holderName) { <span class="cv-meta">Titulaire</span><span class="cv-val">{{ card().holderName!.toUpperCase() }}</span> }
+      @else { <span class="cv-meta">{{ metaLV().label }}</span><span class="cv-val">{{ metaLV().value }}</span> }
+    </div>
+    <span class="cv-mark">CARTATI</span>
+  </div>
+</div>

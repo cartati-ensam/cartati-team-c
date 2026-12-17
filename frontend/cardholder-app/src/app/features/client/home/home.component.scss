@@ -1,0 +1,17 @@
+.page { padding: 24px 0 110px; display: flex; flex-direction: column; gap: 18px; max-width: 480px; margin: 0 auto; color: var(--a900); }
+.hd { padding: 0 20px; }
+.av { width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(135deg, var(--a500), var(--a700)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; flex: none; }
+.bell { margin-left: auto; width: 44px; height: 44px; border-radius: 50%; display: flex; align-items: center; justify-content: center; position: relative; color: var(--a900); }
+.ping { position: absolute; top: 9px; right: 10px; width: 9px; height: 9px; border-radius: 50%; background: var(--a600); box-shadow: 0 0 0 2px #fff; animation: pulse 1.4s var(--e-inout) infinite; }
+.bal { margin: 0 16px; padding: 20px 22px; display: flex; flex-direction: column; gap: 6px; }
+.big { font-size: 38px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.rail { display: flex; gap: 14px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 4px 20px 18px; scrollbar-width: none; }
+.rail::-webkit-scrollbar { display: none; }
+.slot { width: 290px; flex: none; scroll-snap-align: center; text-decoration: none; display: block; }
+.dotc { height: 6px; width: 6px; border-radius: 3px; background: rgba(31, 20, 24, .25); transition: width 240ms var(--e-out), background 240ms var(--e-out); }
+.dotc.on { width: 18px; background: var(--a600); }
+.qas { justify-content: space-between; padding: 0 20px; }
+.qa { display: flex; flex-direction: column; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--a900); text-decoration: none; min-width: 64px; }
+.qa .i { width: 54px; height: 54px; border-radius: 18px; display: flex; align-items: center; justify-content: center; }
+.qa .prim { background: linear-gradient(180deg, var(--a500), var(--a700)); box-shadow: 0 10px 20px -10px var(--a-sh); }
+.ops { margin: 0 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; }

@@ -1,0 +1,48 @@
+<app-bo-topbar title="Clients">
+  <div class="field" style="height:42px;width:320px;max-width:100%;border-radius:999px">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-2)" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input [value]="q()" (input)="onQ($any($event.target).value)" placeholder="Téléphone ou nom" aria-label="Rechercher un client">
+  </div>
+  <a class="btn btn-bank" routerLink="/agent/clients/nouveau" style="text-decoration:none">+ Nouveau client</a>
+</app-bo-topbar>
+
+<section class="glass" style="padding:8px 10px 12px;display:flex;flex-direction:column;gap:6px">
+  <div class="row" style="gap:8px;padding:10px 12px;flex-wrap:wrap"><span class="lbl" style="margin-right:4px">Statut</span>
+    @for (c of chips; track c.key) { <button type="button" class="fc" [class.on]="filter() === c.key" [attr.aria-pressed]="filter() === c.key" (click)="setFilter(c.key)">{{ c.label }}</button> }
+  </div>
+  @if (error(); as e) { <div class="err-box" style="margin:0 12px">{{ e }}</div> }
+  <div style="overflow-x:auto"><table class="dt">
+    <thead><tr><th>Nom</th><th>Téléphone</th><th>Statut</th><th>Cartes</th><th>Création</th><th><span class="sr-only">Ouvrir</span></th></tr></thead>
+    <tbody>
+      @for (r of rows(); track r.holder.id) {
+        <tr class="click" (click)="open(r)">
+          <td><a [routerLink]="['/agent/clients', r.holder.id]" class="row" style="gap:10px;color:inherit;text-decoration:none" (click)="$event.stopPropagation()"><span class="mini-av" style="width:34px;height:34px">{{ ini(r) }}</span><b>{{ r.holder.firstName }} {{ r.holder.lastName }}</b></a></td>
+          <td class="num">{{ phone(r) }}</td>
+          <td><span class="badge {{ st(r).badge }}">{{ st(r).label }}</span></td>
+          <td class="num">{{ r.cardCount }}</td>
+          <td class="num muted">{{ day(r.holder.createdAt) }}</td>
+          <td style="text-align:right"><a [routerLink]="['/agent/clients', r.holder.id]" [attr.aria-label]="'Ouvrir ' + r.holder.firstName + ' ' + r.holder.lastName" style="color:var(--ink-2);display:inline-flex;width:32px;height:32px;align-items:center;justify-content:center" (click)="$event.stopPropagation()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></a></td>
+        </tr>
+      } @empty {
+        @if (loading()) {
+          @for (i of [1, 2, 3, 4]; track i) { <tr><td colspan="6"><div class="skel" style="height:22px"></div></td></tr> }
+        } @else {
+          <tr><td colspan="6" class="muted">Aucun client pour ces filtres.</td></tr>
+        }
+      }
+    </tbody>
+  </table></div>
+  @if (page(); as p) {
+    <div class="row" style="justify-content:space-between;padding:6px 12px 0;font-size:13px;color:var(--ink-2);flex-wrap:wrap">
+      <span>{{ rows().length }} clients affichés sur {{ total() }}</span>
+      <div class="row" style="gap:6px">
+        <button type="button" class="pg" [disabled]="p.number === 0" (click)="go(p.number - 1)" aria-label="Page précédente">‹</button>
+        @for (n of pages(); track $index) {
+          @if (n < 0) { <span class="num">…</span> }
+          @else { <button type="button" class="pg" [class.on]="n === p.number" [attr.aria-current]="n === p.number ? 'page' : null" (click)="go(n)">{{ n + 1 }}</button> }
+        }
+        <button type="button" class="pg" [disabled]="p.number >= p.totalPages - 1" (click)="go(p.number + 1)" aria-label="Page suivante">›</button>
+      </div>
+    </div>
+  }
+</section>

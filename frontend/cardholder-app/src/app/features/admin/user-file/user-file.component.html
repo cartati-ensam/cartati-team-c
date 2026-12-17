@@ -1,0 +1,63 @@
+<app-bo-topbar [title]="user() ? name() : 'Fiche utilisateur'" sub="Utilisateurs / Fiche">
+  <a routerLink="/admin/utilisateurs" class="btn btn-white" style="text-decoration:none">← Utilisateurs</a>
+</app-bo-topbar>
+@if (error(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+@if (user(); as u) {
+  <section class="glass-dark ident">
+    <span class="big-av">{{ ini() }}</span>
+    <div class="col" style="gap:6px">
+      <div class="row" style="gap:10px;flex-wrap:wrap"><span style="font-size:26px;font-weight:500">{{ name() }}</span><span class="badge" style="background:rgba(255,255,255,.14);color:#fff">{{ u.role }}</span><span class="badge {{ meta().badge }}">{{ meta().label }}</span></div>
+      <span class="num" style="font-size:14px;opacity:.75">{{ phone() }} · créé le {{ day(u.createdAt) }}{{ u.createdBy ? ' par ' + u.createdBy : '' }}</span>
+    </div>
+  </section>
+  <div class="cols">
+    <section class="glass panel">
+      <b class="panel-title" style="margin-bottom:6px">Informations</b>
+      <div class="kv" style="border-top:0"><span>Dernière connexion réussie</span><b class="num">{{ u.lastLoginAt ? full(u.lastLoginAt) : '—' }}</b></div>
+      <div class="kv"><span>Tentatives échouées</span><b class="num" [style.color]="(u.failedAttempts ?? 0) >= 5 ? '#B91C1C' : 'var(--a900)'">{{ u.failedAttempts ?? 0 }} / 5</b></div>
+      <div class="kv"><span>Verrouillé depuis</span><b class="num">{{ u.lockedAt ? full(u.lockedAt) : '—' }}</b></div>
+      <div class="kv"><span>Mot de passe</span><b>{{ u.mustChangePassword ? 'Provisoire (à changer)' : 'Définitif' }}</b></div>
+      @if (u.email) { <div class="kv"><span>E-mail</span><b>{{ u.email }}</b></div> }
+    </section>
+    <section class="glass panel">
+      <b class="panel-title">Actions</b>
+      <div class="act"><span class="col grow"><b style="font-size:15px">Déverrouiller</b><span class="muted" style="font-size:13px">Après 5 connexions échouées · remet le compteur à zéro</span></span>
+        <button type="button" class="btn btn-bank" [disabled]="status() !== 'VERROUILLE'" (click)="ask('unlock')">Déverrouiller</button></div>
+      @if (status() === 'BLOQUE') {
+        <div class="act"><span class="col grow"><b style="font-size:15px">Débloquer l'utilisateur</b><span class="muted" style="font-size:13px">Autorise de nouveau la connexion</span></span>
+          <button type="button" class="btn btn-white" (click)="ask('unblock')">Débloquer</button></div>
+      } @else {
+        <div class="act"><span class="col grow"><b style="font-size:15px">Bloquer l'utilisateur</b><span class="muted" style="font-size:13px">{{ self() ? 'Vous ne pouvez pas bloquer votre propre compte' : 'Empêche toute connexion, réversible' }}</span></span>
+          <button type="button" class="btn btn-white" [disabled]="self() || status() !== 'ACTIF'" (click)="ask('block')">Bloquer</button></div>
+      }
+      <div class="act"><span class="col grow"><b style="font-size:15px">Réinitialiser le mot de passe</b><span class="muted" style="font-size:13px">Nouveau mot de passe provisoire, changement forcé</span></span>
+        <button type="button" class="btn btn-white" (click)="ask('reset')">Réinitialiser</button></div>
+    </section>
+  </div>
+} @else {
+  @if (!error()) { <div class="skel" style="height:120px;border-radius:24px"></div> }
+}
+
+@if (dialog(); as d) {
+  <div class="backdrop" style="padding-top:160px" (click)="close()" (keydown.escape)="close()" tabindex="-1">
+    <div class="dialog" role="alertdialog" aria-modal="true" [attr.aria-label]="dlg().title" (click)="$event.stopPropagation()" (keydown)="$event.stopPropagation()" tabindex="-1" style="width:460px;gap:14px">
+      <span class="dico"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path [attr.d]="dlg().icon"/></svg></span>
+      <b style="font-size:20px">{{ temp() ? 'Mot de passe réinitialisé' : dlg().title }}</b>
+      <span class="muted" style="font-size:15px;line-height:1.5">{{ text(d) }}</span>
+      @if (temp(); as t) {
+        <div class="secret-box" style="flex-direction:row;align-items:center;gap:10px;flex-wrap:wrap">
+          <span class="lbl" style="color:#92400E">Nouveau mot de passe · affiché une seule fois</span>
+          <b class="num" style="font-size:20px;letter-spacing:.06em;color:#451A03">{{ t }}</b>
+        </div>
+      }
+      @if (dialogError(); as e) { <div class="err-box">{{ e }}</div> }
+      <div class="row" style="gap:10px;justify-content:flex-end">
+        @if (temp()) { <button type="button" class="btn btn-bank" (click)="close(true)">Terminé</button> }
+        @else {
+          <button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+          <button type="button" class="btn {{ dlg().btn }}" [disabled]="busy()" (click)="confirm(d)">@if (busy()) { <span class="spin"></span> } {{ dlg().cta }}</button>
+        }
+      </div>
+    </div>
+  </div>
+}

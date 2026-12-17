@@ -1,0 +1,46 @@
+<app-bo-topbar title="Nouveau" sub="Utilisateurs / Nouveau" />
+<div class="row" style="flex-wrap:wrap;gap:20px;align-items:flex-start">
+  <form class="glass main" (submit)="create($event)" novalidate>
+    <h1>Créer un agent ou un admin</h1>
+    <div class="col" style="gap:6px"><span class="lbl" id="d02-role">Rôle</span>
+      <div class="seg-wrap" role="radiogroup" aria-labelledby="d02-role" style="max-width:360px">
+        <button type="button" class="seg" role="radio" [class.on]="role() === 'AGENT'" [attr.aria-checked]="role() === 'AGENT'" (click)="pick('AGENT')" [disabled]="!!created()">Agent</button>
+        <button type="button" class="seg" role="radio" [class.on]="role() === 'ADMIN'" [attr.aria-checked]="role() === 'ADMIN'" (click)="pick('ADMIN')" [disabled]="!!created()">Admin</button>
+      </div>
+      <span class="muted" style="font-size:13px">{{ role() === 'AGENT' ? 'Un agent gère les clients, leurs comptes et leurs cartes.' : 'Un admin gère tous les utilisateurs de la banque.' }}</span>
+    </div>
+    <div class="g2">
+      <label class="col" style="gap:6px"><span class="lbl">Prénom</span><span class="field" [class.err]="tried() && !first().trim()"><input name="first" [value]="first()" (input)="first.set($any($event.target).value)" [disabled]="!!created()" maxlength="100"></span></label>
+      <label class="col" style="gap:6px"><span class="lbl">Nom</span><span class="field" [class.err]="tried() && !last().trim()"><input name="last" [value]="last()" (input)="last.set($any($event.target).value)" [disabled]="!!created()" maxlength="100"></span></label>
+      <label class="col span2" style="gap:6px"><span class="lbl">Téléphone</span><span class="field focus-bank" [class.err]="tried() && !phoneOk()"><input class="num" name="phone" inputmode="tel" [value]="phone()" (input)="phone.set($any($event.target).value)" [disabled]="!!created()" placeholder="06 71 28 39 40"></span>
+        @if (tried() && !phoneOk()) { <span class="hint-err">Numéro de mobile marocain à 10 chiffres</span> }</label>
+      <label class="col" style="gap:6px"><span class="lbl">CIN</span><span class="field" [class.err]="tried() && !cin().trim()"><input class="num" name="cin" [value]="cin()" (input)="cin.set($any($event.target).value)" [disabled]="!!created()" maxlength="20"></span></label>
+      <label class="col" style="gap:6px"><span class="lbl">E-mail (optionnel)</span><span class="field"><input type="email" name="email" [value]="email()" (input)="email.set($any($event.target).value)" [disabled]="!!created()"></span></label>
+    </div>
+    @if (error(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+    @if (created(); as c) {
+      <div class="secret-box">
+        <span class="lbl" style="color:#92400E">Mot de passe provisoire · affiché une seule fois</span>
+        <div class="row" style="gap:12px;flex-wrap:wrap"><span class="num" style="font-size:26px;font-weight:600;letter-spacing:.08em;color:#451A03">{{ c.temporaryPassword }}</span>
+          <button type="button" class="btn btn-white" style="min-height:38px;padding:0 14px;font-size:13px" (click)="copy(c.temporaryPassword)">{{ copied() ? 'Copié ✓' : 'Copier' }}</button></div>
+        <span style="font-size:13px">Transmettez-le en main propre. Changement obligatoire à la première connexion.</span>
+      </div>
+    }
+    <div class="row" style="gap:10px;justify-content:flex-end;margin-top:6px">
+      @if (created(); as c) {
+        <button type="button" class="btn btn-white" (click)="reset()">Créer un autre</button>
+        <a class="btn btn-bank" [routerLink]="['/admin/utilisateurs', c.user.id]" style="text-decoration:none">Ouvrir la fiche</a>
+      } @else {
+        <a class="btn btn-white" routerLink="/admin/utilisateurs" style="text-decoration:none">Annuler</a>
+        <button type="submit" class="btn btn-bank" [disabled]="saving()">@if (saving()) { <span class="spin"></span> } Créer l’{{ role() === 'AGENT' ? 'agent' : 'admin' }}</button>
+      }
+    </div>
+  </form>
+  <aside class="glass aside">
+    <b style="font-size:16px">Qui peut créer qui ?</b>
+    <div class="row" style="gap:10px;font-size:14px"><span class="role-tag role-ADMIN">ADMIN</span>→ agents et admins</div>
+    <div class="row" style="gap:10px;font-size:14px"><span class="role-tag role-AGENT">AGENT</span>→ clients uniquement</div>
+    <div class="row" style="gap:10px;font-size:14px"><span class="role-tag role-CLIENT">CLIENT</span>→ personne</div>
+    <span class="muted" style="font-size:13px;line-height:1.5;margin-top:6px">Un admin ne peut pas bloquer son propre compte.</span>
+  </aside>
+</div>

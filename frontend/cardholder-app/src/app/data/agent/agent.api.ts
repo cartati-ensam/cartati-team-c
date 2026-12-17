@@ -1,0 +1,355 @@
+import { HttpClient } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { Observable, forkJoin, map, switchMap } from 'rxjs';
+import { environment } from '../../../environments/environment';
+import { UserProfile } from '../../core/models/auth.model';
+import { Account, Card, CardLimits, Cardholder, ProductType } from '../../core/models/bank.model';
+import { demoTempPassword, formatAmount, relativeDate, uuid } from '../../core/format';
+import { AuthService } from '../../core/auth/auth.service';
+import { missingEndpoint } from '../missing-endpoint';
+import { MockBank } from '../mock-bank';
+import { mockDelay, mockError } from '../mock-delay';
+import { Page } from '../client/client.api';
+
+export type ClientStatusFilter = 'ALL' | 'ACTIVE' | 'BLOCKED';
+
+export interface ClientRow {
+  holder: Cardholder;
+  cardCount: number;
+  balanceMinor: number;
+  /** "Carte émise · aujourd'hui 10:12" (G-01 recent clients). */
+  lastAction: string;
+}
+
+export interface AgentStats {
+  clients: number;
+  createdThisMonth: number;
+  cardsIssuedThisMonth: number;
+  opposedCards: number;
+}
+
+/** G-03: new client (CreateUserRequest of user-service + first account). */
+export interface NewClientRequest {
+  firstName: string;
+  lastName: string;
+  phoneNumber: string;
+  email?: string;
+  nationalId: string;
+  openAccount: boolean;
+  initialDepositMinor: number;
+}
+
+export interface NewClientResult {
+  user: UserProfile;
+  holder: Cardholder;
+  account?: Account;
+  temporaryPassword: string;
+}
+
+export interface ClientFile {
+  holder: Cardholder;
+  user?: UserProfile;
+  accounts: Account[];
+  cards: Card[];
+}
+
+/** G-05: issue a card. The PAN never reaches the agent screen: only the masked PAN is shown. */
+export interface IssueCardRequest {
+  holderId: string;
+  accountId: string;
+  productType: ProductType;
+  dailyLimitMinor: number;
+  monthlyLimitMinor: number;
+}
+
+/**
+ * Agent space (role AGENT).
+ * user-service (P7 Mouad): create the CLIENT user. card-service (P6 Soufiane): cardholder, cards.
+ * issuer-service (P5 Btissam): accounts and deposits.
+ */
+export abstract class AgentApi {
+  abstract stats(): Observable<AgentStats>;
+  abstract recentClients(): Observable<ClientRow[]>;
+  abstract search(query: string, status: ClientStatusFilter, page: number, size: number): Observable<Page<ClientRow>>;
+  abstract createClient(request: NewClientRequest): Observable<NewClientResult>;
+  abstract clientFile(holderId: string): Observable<ClientFile>;
+  abstract openAccount(holderId: string, type: Account['type']): Observable<Account>;
+  abstract issueCard(request: IssueCardRequest): Observable<Card>;
+  abstract deposit(accountId: string, amountMinor: number): Observable<Account>;
+  abstract blockCard(cardId: string): Observable<Card>;
+  abstract unblockCard(cardId: string): Observable<Card>;
+  abstract blockClient(userId: string): Observable<UserProfile>;
+}
+
+interface CreatedUserResponse { user: UserProfile; temporaryPassword: string }
+
+@Injectable()
+export class HttpAgentApi extends AgentApi {
+  private readonly http = inject(HttpClient);
+  private readonly base = `${environment.gatewayBaseUrl}/api`;
+
+  stats(): Observable<AgentStats> {
+    // TODO(MISSING-ENDPOINT: CRD-07) dashboard counters.
+    return missingEndpoint('CRD-07', 'GET /api/cardholders/stats');
+  }
+
+  recentClients(): Observable<ClientRow[]> {
+    // TODO(MISSING-ENDPOINT: CRD-07)
+    return missingEndpoint('CRD-07', 'GET /api/cardholders?sort=createdAt,desc&size=5');
+  }
+
+  search(query: string, status: ClientStatusFilter, page: number, size: number): Observable<Page<ClientRow>> {
+    // TODO(MISSING-ENDPOINT: CRD-07) search by name, phone or last 4 digits.
+    return missingEndpoint('CRD-07', `GET /api/cardholders?q=${encodeURIComponent(query)}&status=${status}&page=${page}&size=${size}`);
+  }
+
+  /**
+   * Exists: POST /api/users (role CLIENT, returns the temporary password once), then POST /api/cardholders.
+   * The first account (ISS-01) and the initial deposit (ISS-04) are still missing.
+   */
+  createClient(request: NewClientRequest): Observable<NewClientResult> {
+    const body = { phoneNumber: request.phoneNumber, firstName: request.firstName, lastName: request.lastName,
+      email: request.email || null, nationalId: request.nationalId, role: 'CLIENT' };
+    return this.http.post<CreatedUserResponse>(`${this.base}/users`, body).pipe(
+      switchMap((created) => this.http.post<{ id: string; userId: string; createdAt: string }>(`${this.base}/cardholders`, { userId: created.user.id }).pipe(
+        map((h) => ({
+          user: created.user,
+          temporaryPassword: created.temporaryPassword,
+          holder: { id: h.id, userId: h.userId, createdAt: h.createdAt, firstName: created.user.firstName, lastName: created.user.lastName,
+            phoneNumber: created.user.phoneNumber, status: created.user.status } as Cardholder
+        }))
+      ))
+    );
+  }
+
+  /** Exists: GET /api/cardholders/{id} + /cards. Name (user-service) and accounts (ISS-02) are missing from these. */
+  clientFile(holderId: string): Observable<ClientFile> {
+    // TODO(MISSING-ENDPOINT: ISS-02) accounts of the holder.
+    return forkJoin({
+      holder: this.http.get<Cardholder>(`${this.base}/cardholders/${holderId}`),
+      cards: this.http.get<Card[]>(`${this.base}/cardholders/${holderId}/cards`)
+    }).pipe(switchMap(({ holder, cards }) => this.http.get<UserProfile>(`${this.base}/users/${holder.userId}`).pipe(
+      map((user) => ({ holder: { ...holder, firstName: user.firstName, lastName: user.lastName, phoneNumber: user.phoneNumber, status: user.status }, user, cards, accounts: [] }))
+    )));
+  }
+
+  openAccount(holderId: string, type: Account['type']): Observable<Account> {
+    // TODO(MISSING-ENDPOINT: ISS-01)
+    return missingEndpoint('ISS-01', `POST /api/issuer/accounts (holderId ${holderId}, type ${type})`);
+  }
+
+  /**
+   * POST /api/cards exists but takes only {holderId, accountId} and returns the full PAN and CVV.
+   * TODO(MISSING-ENDPOINT: CRD-04) productType + limits, and a response without PAN/CVV for an agent.
+   */
+  issueCard(request: IssueCardRequest): Observable<Card> {
+    return missingEndpoint('CRD-04', `POST /api/cards (productType ${request.productType})`);
+  }
+
+  deposit(accountId: string, amountMinor: number): Observable<Account> {
+    // TODO(MISSING-ENDPOINT: ISS-04)
+    return missingEndpoint('ISS-04', `POST /api/issuer/accounts/${accountId}/deposits (${amountMinor})`);
+  }
+
+  /** Exists: POST /api/cards/{id}/block */
+  blockCard(cardId: string): Observable<Card> {
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/block`, { reason: 'Blocage en agence' });
+  }
+
+  /** Exists: POST /api/cards/{id}/unblock */
+  unblockCard(cardId: string): Observable<Card> {
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/unblock`, { reason: 'Déblocage en agence' });
+  }
+
+  /** PATCH /api/users/{id}/block exists but is ADMIN only: an AGENT gets 403 (see USR-02 notes). */
+  blockClient(userId: string): Observable<UserProfile> {
+    return this.http.patch<UserProfile>(`${this.base}/users/${userId}/block`, {});
+  }
+}
+
+@Injectable()
+export class MockAgentApi extends AgentApi {
+  private readonly bank = inject(MockBank);
+  private readonly auth = inject(AuthService);
+
+  stats(): Observable<AgentStats> {
+    const now = new Date();
+    const thisMonth = (iso: string) => { const d = new Date(iso); return d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear(); };
+    return mockDelay<AgentStats>({
+      clients: this.bank.holders.length,
+      createdThisMonth: this.bank.holders.filter((h) => thisMonth(h.createdAt)).length,
+      cardsIssuedThisMonth: this.bank.cards.filter((c) => c.productType !== 'VIRTUAL' && thisMonth(c.createdAt)).length,
+      opposedCards: this.bank.cards.filter((c) => c.status === 'OPPOSED').length
+    }, 500);
+  }
+
+  recentClients(): Observable<ClientRow[]> {
+    const rows = [...this.bank.holders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5).map((h) => this.row(h));
+    return mockDelay(rows, 450);
+  }
+
+  search(query: string, status: ClientStatusFilter, page: number, size: number): Observable<Page<ClientRow>> {
+    const q = query.trim().toLowerCase();
+    const digits = q.replace(/\D/g, '');
+    const all = [...this.bank.holders].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).filter((h) => {
+      if (status !== 'ALL' && h.status !== status) {
+        return false;
+      }
+      if (!q) {
+        return true;
+      }
+      const name = `${h.firstName} ${h.lastName}`.toLowerCase();
+      return name.includes(q) || (digits.length >= 3 && h.phoneNumber.includes(digits))
+        || (digits.length === 4 && this.bank.cardsOf(h.id).some((c) => c.maskedPan.endsWith(digits)));
+    });
+    const start = page * size;
+    return mockDelay({ content: all.slice(start, start + size).map((h) => this.row(h)), totalElements: all.length,
+      totalPages: Math.max(1, Math.ceil(all.length / size)), number: page, size }, 350);
+  }
+
+  createClient(request: NewClientRequest): Observable<NewClientResult> {
+    const phone = request.phoneNumber.replace(/\D/g, '');
+    if (this.bank.users.some((u) => u.phoneNumber === phone)) {
+      return mockError(409, 'IDEMPOTENCY_CONFLICT', 'Un utilisateur existe déjà avec ce numéro de téléphone.', 800);
+    }
+    const temporaryPassword = demoTempPassword();
+    const me = this.auth.session()?.userId;
+    const creator = me ? this.bank.user(me) : undefined;
+    const user = this.bank.addUser({ firstName: request.firstName.trim(), lastName: request.lastName.trim(), phoneNumber: phone,
+      email: request.email || undefined, nationalId: request.nationalId.toUpperCase(), role: 'CLIENT', password: temporaryPassword,
+      createdBy: creator ? `${creator.firstName} ${creator.lastName}` : undefined });
+    const holder: Cardholder = { id: this.bank.nextId('b01de000'), userId: user.id, firstName: user.firstName, lastName: user.lastName,
+      phoneNumber: phone, createdAt: user.createdAt, status: 'ACTIVE', verified: true };
+    this.bank.holders.unshift(holder);
+    let account: Account | undefined;
+    if (request.openAccount) {
+      account = { id: this.bank.nextId('acc00000'), holderId: holder.id, type: 'COURANT', number: `0071 ${4500 + this.bank.accounts.length}`,
+        balanceMinor: request.initialDepositMinor, reservedMinor: 0, status: 'OUVERT' };
+      this.bank.accounts.push(account);
+    }
+    const { password: _password, ...profile } = user;
+    return mockDelay({ user: profile, holder, account, temporaryPassword }, 1100);
+  }
+
+  clientFile(holderId: string): Observable<ClientFile> {
+    const holder = this.bank.holder(holderId);
+    if (!holder) {
+      return mockError(404, 'NOT_FOUND', 'Client introuvable.');
+    }
+    const u = this.bank.user(holder.userId);
+    let user: UserProfile | undefined;
+    if (u) {
+      const { password: _password, ...profile } = u;
+      user = profile;
+    }
+    return mockDelay({ holder, user, accounts: this.bank.accountsOf(holderId), cards: this.bank.cardsOf(holderId) }, 500);
+  }
+
+  openAccount(holderId: string, type: Account['type']): Observable<Account> {
+    const account: Account = { id: this.bank.nextId('acc00000'), holderId, type, number: `00${type === 'COURANT' ? 71 : 72} ${4500 + this.bank.accounts.length}`,
+      balanceMinor: 0, reservedMinor: 0, status: 'OUVERT', maxBalanceMinor: type === 'PREPAYE' ? 500000 : undefined };
+    this.bank.accounts.push(account);
+    return mockDelay(account, 700);
+  }
+
+  issueCard(request: IssueCardRequest): Observable<Card> {
+    const holder = this.bank.holder(request.holderId);
+    const account = this.bank.accounts.find((a) => a.id === request.accountId);
+    if (!holder || !account) {
+      return mockError(404, 'NOT_FOUND', 'Client ou compte introuvable.');
+    }
+    if (request.productType === 'PREPAID' && account.type !== 'PREPAYE') {
+      return mockError(400, 'VALIDATION_ERROR', 'Une carte prépayée doit être adossée à un compte prépayé.', 600);
+    }
+    if (request.dailyLimitMinor > request.monthlyLimitMinor) {
+      return mockError(400, 'VALIDATION_ERROR', 'Le plafond journalier ne peut pas dépasser le plafond mensuel.', 600);
+    }
+    const now = new Date();
+    const { masked } = this.bank.newPan(); // the full PAN is dropped here: an agent never sees it
+    const card: Card = { id: this.bank.nextId('ca4d3000'), holderId: holder.id, productType: request.productType, maskedPan: masked,
+      expiryMonth: now.getMonth() + 1, expiryYear: now.getFullYear() + 4, status: 'ACTIVE', accountId: account.id, createdAt: now.toISOString(),
+      holderName: `${holder.firstName} ${holder.lastName}`,
+      balanceMinor: request.productType === 'PREPAID' ? account.balanceMinor : undefined,
+      maxBalanceMinor: request.productType === 'PREPAID' ? account.maxBalanceMinor : undefined,
+      kycLevel: request.productType === 'PREPAID' ? 'VERIFIE' : undefined };
+    this.bank.cards.push(card);
+    const limits: CardLimits = { dailyLimitMinor: request.dailyLimitMinor, monthlyLimitMinor: request.monthlyLimitMinor, usage: { todayMinor: 0, monthMinor: 0 } };
+    this.bank.limits.set(card.id, limits);
+    return mockDelay(card, 1000);
+  }
+
+  deposit(accountId: string, amountMinor: number): Observable<Account> {
+    const account = this.bank.accounts.find((a) => a.id === accountId);
+    if (!account) {
+      return mockError(404, 'NOT_FOUND', 'Compte introuvable.');
+    }
+    if (amountMinor <= 0) {
+      return mockError(400, 'VALIDATION_ERROR', 'Le montant doit être positif.', 500);
+    }
+    if (account.maxBalanceMinor && account.balanceMinor + amountMinor > account.maxBalanceMinor) {
+      return mockError(400, 'VALIDATION_ERROR', `Le solde dépasserait le maximum du compte (${formatAmount(account.maxBalanceMinor)} MAD).`, 600);
+    }
+    account.balanceMinor += amountMinor;
+    const card = this.bank.cards.find((c) => c.accountId === account.id);
+    if (card) {
+      if (card.productType === 'PREPAID') {
+        card.balanceMinor = account.balanceMinor;
+      }
+      this.bank.addOperation({ cardId: card.id, maskedPan: card.maskedPan, transactionId: uuid(), type: 'DEPOT', status: 'AUTORISEE',
+        merchantName: 'Dépôt en agence', amountMinor, signedMinor: amountMinor, balanceAfterMinor: account.balanceMinor, at: new Date().toISOString() });
+    }
+    return mockDelay(account, 800);
+  }
+
+  blockCard(cardId: string): Observable<Card> {
+    return this.setCard(cardId, 'BLOCKED');
+  }
+
+  unblockCard(cardId: string): Observable<Card> {
+    return this.setCard(cardId, 'ACTIVE');
+  }
+
+  blockClient(userId: string): Observable<UserProfile> {
+    const user = this.bank.user(userId);
+    if (!user) {
+      return mockError(404, 'NOT_FOUND', 'Utilisateur introuvable.');
+    }
+    user.status = 'BLOCKED';
+    const holder = this.bank.holderOfUser(userId);
+    if (holder) {
+      holder.status = 'BLOCKED';
+    }
+    const { password: _password, ...profile } = user;
+    return mockDelay(profile, 700);
+  }
+
+  private setCard(cardId: string, status: Card['status']): Observable<Card> {
+    const card = this.bank.card(cardId);
+    if (!card) {
+      return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+    }
+    if (card.status === 'OPPOSED' || card.status === 'CLOSED') {
+      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Carte en opposition : action impossible.');
+    }
+    card.status = status;
+    return mockDelay(card, 600);
+  }
+
+  private row(h: Cardholder): ClientRow {
+    const cards = this.bank.cardsOf(h.id);
+    const ids = new Set(cards.map((c) => c.id));
+    const lastOp = this.bank.operations.find((o) => ids.has(o.cardId) && (o.type === 'DEPOT' || o.type === 'RECHARGE'));
+    const lastCard = [...cards].filter((c) => c.productType !== 'VIRTUAL').sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+    const events = [
+      { at: h.createdAt, text: 'Création' },
+      ...(lastCard ? [{ at: lastCard.createdAt, text: lastCard.status === 'BLOCKED' ? 'Carte bloquée' : 'Carte émise' }] : []),
+      ...(lastOp ? [{ at: lastOp.at, text: `${lastOp.type === 'DEPOT' ? 'Dépôt' : 'Recharge'} ${formatAmount(lastOp.amountMinor)} MAD` }] : [])
+    ].sort((a, b) => b.at.localeCompare(a.at));
+    return {
+      holder: h,
+      cardCount: cards.length,
+      balanceMinor: this.bank.accountsOf(h.id).reduce((s, a) => s + a.balanceMinor, 0),
+      lastAction: `${events[0].text} · ${relativeDate(events[0].at).toLowerCase()}`
+    };
+  }
+}

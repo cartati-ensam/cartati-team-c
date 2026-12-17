@@ -1,0 +1,7 @@
+.wrap { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; color: var(--a900); }
+.box { width: 560px; max-width: 100%; padding: 40px; display: flex; flex-direction: column; align-items: center; gap: 16px; text-align: center; }
+.art { position: relative; width: 200px; height: 150px; }
+.lock { position: absolute; right: -6px; bottom: -4px; width: 64px; height: 64px; border-radius: 20px; background: #fff; box-shadow: 0 14px 30px -12px rgba(0, 0, 0, .35); display: flex; align-items: center; justify-content: center; }
+h1 { margin: 8px 0 0; font-size: 30px; font-weight: 500; }
+.msg { font-size: 15px; max-width: 380px; line-height: 1.5; }
+.big { font-size: 110px; font-weight: 600; letter-spacing: -.04em; line-height: 1; background: linear-gradient(180deg, var(--a500), var(--a900)); -webkit-background-clip: text; background-clip: text; color: transparent; }

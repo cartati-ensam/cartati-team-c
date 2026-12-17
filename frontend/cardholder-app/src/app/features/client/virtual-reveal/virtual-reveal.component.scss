@@ -1,0 +1,8 @@
+.pop { animation: pop 520ms cubic-bezier(.34, 1.56, .64, 1); }
+.secret { transition: filter 420ms var(--e-inout), opacity 420ms; }
+.secret.hid { filter: blur(8px); }
+.bar { height: 6px; border-radius: 3px; background: rgba(31, 20, 24, .1); }
+.bar > div { height: 100%; border-radius: 3px; transition: width 1s linear, background 240ms; }
+.cp { width: 44px; height: 44px; border-radius: 12px; border: 0; background: var(--a-soft); cursor: pointer; display: flex; align-items: center; justify-content: center; flex: none; }
+.hidden-box { padding: 18px; display: flex; flex-direction: column; gap: 8px; align-items: center; text-align: center; animation: rise 420ms var(--e-out); }
+.warn { margin-top: auto; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: rgba(254, 243, 199, .8); color: #78350F; font-size: 13px; line-height: 1.45; }
