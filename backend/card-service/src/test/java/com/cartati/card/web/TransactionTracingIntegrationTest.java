@@ -41,6 +41,7 @@ import brave.propagation.TraceContext;
  */
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
+        "cartati.consumers.enabled=false",
         "spring.autoconfigure.exclude=org.springframework.boot.actuate.autoconfigure.tracing.zipkin.ZipkinAutoConfiguration"
 })
 @AutoConfigureMockMvc
