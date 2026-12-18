@@ -65,7 +65,18 @@ public class CardOperationPublisher {
         if (authorization.getCardId() == null) {
             return;
         }
-        record(CardOperationRecordedEvent.AUTHORIZATION, authorization);
+        record(CardOperationRecordedEvent.AUTHORIZATION, authorization, availableAfter(authorization));
+    }
+
+    /**
+     * A refusal because the account stayed locked by another payment (CFL-89). Its available money cannot be
+     * read without waiting for that same lock again: balanceAfterMinor is left out (optional in the contract).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refusedAccountBusy(Authorization authorization) {
+        if (authorization.getCardId() != null) {
+            record(CardOperationRecordedEvent.AUTHORIZATION, authorization, null);
+        }
     }
 
     /**
@@ -74,10 +85,10 @@ public class CardOperationPublisher {
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void authorizationReversed(Authorization authorization) {
-        record(CardOperationRecordedEvent.REVERSAL, authorization);
+        record(CardOperationRecordedEvent.REVERSAL, authorization, availableAfter(authorization));
     }
 
-    private void record(String type, Authorization authorization) {
+    private void record(String type, Authorization authorization, Long balanceAfterMinor) {
         AuthorizationStatus status = authorization.getStatus();
         Instant now = clock.instant();
         RefusalCode refusalCode = status == AuthorizationStatus.REFUSEE ? authorization.getRefusalCode() : null;
@@ -89,7 +100,7 @@ public class CardOperationPublisher {
                 type,
                 authorization.getCardId(), status, refusalCode,
                 authorization.getAmountCents(), authorization.getCurrency(), authorization.getMerchantId(),
-                availableAfter(authorization));
+                balanceAfterMinor);
         outbox.save(new OutboxEvent(event.eventId(), event.eventType(), toJson(event), now));
         log.info("Événement {} ajouté à l'outbox : type={} status={} eventId={}", event.eventType(), type, status,
                 event.eventId());

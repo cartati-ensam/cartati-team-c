@@ -1,6 +1,14 @@
 # Read by Spring IN ADDITION to src/main/resources/application.yml, during the tests only.
 # src/test is never copied into the Docker image: this key can never reach a real environment.
+# Long waits here: a slow machine running many containers must not turn a payment into a refusal.
+# ResponseTimeTest uses the real 500 ms.
+spring:
+  datasource:
+    hikari:
+      connection-timeout: 30000
 cartati:
+  response-time:
+    lock-timeout: 10s
   otp:
     secret: test-only-secret-not-used-anywhere-else-0123456789
     encryption-key: dGVzdC1vbmx5LWtleS1ub3QtdXNlZC1hbnl3aGVyZSE=   # "test-only-key-not-used-anywhere!"
