@@ -23,6 +23,23 @@ spring:
     out-of-order: true   # first module's V1..V99 can come after the second module's V100 (ADR-0004)
     # One folder per module: authorization V1..V99, reconciliation V100 and up (no number collision)
     locations: classpath:db/migration/authorization,classpath:db/migration/reconciliation
+  # RabbitMQ (CFL-157). In docker-compose the SPRING_RABBITMQ_* variables override these values.
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:cartati}
+    password: ${RABBITMQ_PASSWORD:change-me}
+    listener:
+      simple:
+        # Consumer of card.status.changed: 3 attempts, then the message is rejected without requeue and
+        # goes to the dead-letter queue (contracts/events/README.md). Never lost silently.
+        # An invalid message is not retried at all (RabbitConfig): it goes to the dead-letter queue at once.
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          max-attempts: 3
+          initial-interval: 1s
+          multiplier: 2
   jackson:
     time-zone: UTC
     serialization:
@@ -40,6 +57,9 @@ cartati:
     secret: ${OTP_HMAC_SECRET}     # no default on purpose: the service does not start without the key
     ttl: 5m                        # validity of a code
     max-attempts: 3                # wrong codes allowed, then OTP_INVALIDE
+  # RabbitMQ consumers (CFL-157): card.status.changed fills card_snapshots (the limits of the cards).
+  consumers:
+    enabled: true
 
 eureka:
   client:

@@ -3,3 +3,7 @@
 cartati:
   otp:
     secret: test-only-secret-not-used-anywhere-else-0123456789
+  # No RabbitMQ in most tests: the listeners do not start, so nothing connects to a broker.
+  # CardStatusChangedListenerTest turns them on, with its own RabbitMQ container.
+  consumers:
+    enabled: false
