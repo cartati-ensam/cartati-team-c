@@ -70,6 +70,63 @@ class IssuerSchemaMigrationTest {
     }
 
     @Test
+    void v6_is_applied_and_the_ledger_accepts_a_deposit() {
+        Integer applied = jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '6' AND success", Integer.class);
+        assertThat(applied).isEqualTo(1);
+        UUID account = insertAccount("CHECKING", 0L);
+
+        jdbc.update("""
+                INSERT INTO ledger_entries (account_id, operation_id, entry_type, amount_cents)
+                VALUES (?, gen_random_uuid(), 'DEPOSIT', 100)
+                """, account);
+    }
+
+    @Test
+    void the_ledger_still_refuses_an_unknown_type() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO ledger_entries (account_id, operation_id, entry_type, amount_cents)
+                VALUES (?, gen_random_uuid(), 'GIFT', 100)
+                """, account)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_deposit_needs_its_agent() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO deposits (id, account_id, amount_cents, currency, idempotency_key)
+                VALUES (gen_random_uuid(), ?, 100, 'MAD', ?)
+                """, account, UUID.randomUUID().toString())).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_deposit_is_always_positive() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThatThrownBy(() -> jdbc.update("""
+                INSERT INTO deposits (id, account_id, amount_cents, currency, created_by, idempotency_key)
+                VALUES (gen_random_uuid(), ?, 0, 'MAD', gen_random_uuid(), ?)
+                """, account, UUID.randomUUID().toString())).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void two_deposits_cannot_share_an_idempotency_key() {
+        UUID account = insertAccount("CHECKING", 0L);
+        String key = UUID.randomUUID().toString();
+        String insert = """
+                INSERT INTO deposits (id, account_id, amount_cents, currency, created_by, idempotency_key)
+                VALUES (gen_random_uuid(), ?, 100, 'MAD', gen_random_uuid(), ?)
+                """;
+        jdbc.update(insert, account, key);
+
+        assertThatThrownBy(() -> jdbc.update(insert, account, key))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
     void an_account_needs_an_owner() {
         // one failing statement per test: after an error PostgreSQL refuses the rest of the transaction
         assertThatThrownBy(() -> jdbc.update(

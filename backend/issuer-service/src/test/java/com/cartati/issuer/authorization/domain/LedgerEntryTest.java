@@ -30,6 +30,27 @@ class LedgerEntryTest {
     }
 
     @Test
+    void a_deposit_uses_the_deposit_id_as_operation_id_and_has_no_transaction() {
+        UUID account = UUID.randomUUID();
+        UUID deposit = UUID.randomUUID();
+
+        LedgerEntry entry = LedgerEntry.deposit(account, deposit, Money.mad(100_000), NOW);
+
+        assertThat(entry.getAccountId()).isEqualTo(account);
+        assertThat(entry.getTransactionId()).isNull();
+        assertThat(entry.getOperationId()).isEqualTo(deposit);
+        assertThat(entry.getEntryType()).isEqualTo(LedgerEntryType.DEPOSIT);
+        assertThat(entry.getAmountCents()).isEqualTo(100_000L);
+        assertThat(entry.getCreatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void a_deposit_line_is_always_positive() {
+        assertThatThrownBy(() -> LedgerEntry.deposit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(0), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void a_ledger_amount_is_always_positive() {
         assertThatThrownBy(() -> LedgerEntry.debit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(0), NOW))
                 .isInstanceOf(IllegalArgumentException.class);

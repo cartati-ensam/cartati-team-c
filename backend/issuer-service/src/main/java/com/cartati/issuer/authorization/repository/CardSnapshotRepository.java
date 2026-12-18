@@ -1,6 +1,7 @@
 package com.cartati.issuer.authorization.repository;
 
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -12,6 +13,13 @@ import com.cartati.issuer.authorization.domain.CardSnapshot;
 
 /** The limits of a card, keyed by cardId (rule 3). Written only from card.status.changed (CFL-157). */
 public interface CardSnapshotRepository extends JpaRepository<CardSnapshot, UUID> {
+
+    /**
+     * The smallest maxBalanceMinor of the cards on this account (PREPAID only; CFL-156). Empty when no card
+     * of the account has one (a current account, or a card whose card.status.changed has not arrived yet).
+     */
+    @Query("SELECT MIN(c.maxBalanceCents) FROM CardSnapshot c WHERE c.accountId = :accountId")
+    Optional<Long> findMaxBalanceOfAccount(@Param("accountId") UUID accountId);
 
     /**
      * Creates the snapshot of a card, or replaces it ONLY if {@code sequence} is newer than the stored one.
