@@ -108,7 +108,7 @@ class AuthorizationContractTest {
     @BeforeEach
     void newCardAndAccount() {
         accountId = jdbc.queryForObject(
-                "INSERT INTO accounts (account_type, balance_cents) VALUES ('CHECKING', 100000) RETURNING id",
+                "INSERT INTO accounts (account_type, balance_cents, owner_user_id, agent_id) VALUES ('CHECKING', 100000, gen_random_uuid(), gen_random_uuid()) RETURNING id",
                 UUID.class);
         cardId = UUID.randomUUID();
         jdbc.update("""

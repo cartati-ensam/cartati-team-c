@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -507,6 +508,165 @@ class AuthorizationServiceTest {
         assertThat(storedStatus(request)).isEqualTo("OTP_REQUIRED");
     }
 
+    // ── reservation of the money (CFL-75) ───────────────────────────────────
+
+    @Test
+    void an_approved_payment_reserves_its_amount_and_leaves_the_balance() {
+        service.authorize(request(20_000L));
+
+        assertThat(balance(accountId)).isEqualTo(100_000L);     // the balance moves at the capture
+        assertThat(hold(accountId)).isEqualTo(20_000L);
+    }
+
+    @Test
+    void an_approved_payment_writes_one_debit_line_in_the_ledger() {
+        AuthorizationRequest request = request(20_000L);
+
+        service.authorize(request);
+
+        assertThat(jdbc.queryForMap("""
+                SELECT account_id, transaction_id, operation_id, entry_type, amount_cents
+                FROM ledger_entries WHERE transaction_id = ?
+                """, request.transactionId()))
+                .containsEntry("account_id", accountId)
+                .containsEntry("transaction_id", request.transactionId())
+                .containsEntry("operation_id", request.transactionId())
+                .containsEntry("entry_type", "DEBIT")
+                .containsEntry("amount_cents", 20_000L);
+    }
+
+    @Test
+    void an_approved_payment_counts_in_the_spending_of_the_day() {
+        service.authorize(request(20_000L));
+        service.authorize(request(5_000L));
+
+        assertThat(spent(cardId, TODAY)).isEqualTo(25_000L);
+    }
+
+    @Test
+    void money_already_reserved_cannot_be_spent_again() {
+        UUID account = insertAccount(30_000L);
+        UUID card = UUID.randomUUID();
+        insertLimits(card, account, 500_000L, 900_000L);
+        cardServiceAnswers(CardCheckResult.OK, card, account);
+
+        assertThat(service.authorize(request(20_000L)).status()).isEqualTo(AuthorizationStatus.AUTORISEE);
+        // balance 300, 200 reserved: only 100 left
+        assertRefused(service.authorize(request(20_000L)), RefusalCode.SOLDE_INSUFFISANT);
+        assertThat(hold(account)).isEqualTo(20_000L);
+    }
+
+    @Test
+    void a_refused_payment_reserves_nothing() {
+        UUID poorAccount = insertAccount(5_000L);
+        UUID poorCard = UUID.randomUUID();
+        insertLimits(poorCard, poorAccount, 50_000L, 200_000L);
+        cardServiceAnswers(CardCheckResult.OK, poorCard, poorAccount);
+        AuthorizationRequest request = request(5_001L);
+
+        service.authorize(request);
+
+        assertThat(hold(poorAccount)).isZero();
+        assertThat(ledgerLines(request)).isZero();
+        assertThat(spent(poorCard, TODAY)).isZero();
+    }
+
+    @Test
+    void the_same_request_twice_reserves_once() {
+        AuthorizationRequest request = request(20_000L);
+
+        service.authorize(request);
+        service.authorize(request);
+
+        assertThat(hold(accountId)).isEqualTo(20_000L);
+        assertThat(ledgerLines(request)).isEqualTo(1);
+        assertThat(spent(cardId, TODAY)).isEqualTo(20_000L);
+    }
+
+    @Test
+    void two_identical_requests_at_the_same_time_reserve_once() throws Exception {
+        cardService.behaviour = call -> {
+            pause(300);
+            return okAnswer(cardId, accountId);
+        };
+        AuthorizationRequest request = request(20_000L);
+
+        CompletableFuture<AuthorizationResponse> first = CompletableFuture.supplyAsync(() -> service.authorize(request));
+        CompletableFuture<AuthorizationResponse> second = CompletableFuture.supplyAsync(() -> service.authorize(request));
+        first.get(10, TimeUnit.SECONDS);
+        second.get(10, TimeUnit.SECONDS);
+
+        assertThat(hold(accountId)).isEqualTo(20_000L);
+        assertThat(ledgerLines(request)).isEqualTo(1);
+        assertThat(spent(cardId, TODAY)).isEqualTo(20_000L);
+    }
+
+    @Test
+    void two_payments_at_the_same_time_never_spend_the_same_money() throws Exception {
+        UUID account = insertAccount(30_000L);
+        UUID card = UUID.randomUUID();
+        insertLimits(card, account, 500_000L, 900_000L);
+        cardService.behaviour = call -> {
+            pause(300);
+            return okAnswer(card, account);
+        };
+
+        // 300 on the account, two payments of 200 at the same moment: only one can pass
+        CompletableFuture<AuthorizationResponse> first =
+                CompletableFuture.supplyAsync(() -> service.authorize(request(20_000L)));
+        CompletableFuture<AuthorizationResponse> second =
+                CompletableFuture.supplyAsync(() -> service.authorize(request(20_000L)));
+        AuthorizationResponse a = first.get(10, TimeUnit.SECONDS);
+        AuthorizationResponse b = second.get(10, TimeUnit.SECONDS);
+
+        assertThat(List.of(a.status(), b.status()))
+                .containsExactlyInAnyOrder(AuthorizationStatus.AUTORISEE, AuthorizationStatus.REFUSEE);
+        assertThat(hold(account)).isEqualTo(20_000L);
+    }
+
+    @Test
+    void an_online_payment_reserves_nothing_before_the_right_code() {
+        AuthorizationRequest request = ecommerce(20_000L);
+
+        service.authorize(request);
+        assertThat(hold(accountId)).isZero();
+
+        service.authorize(withOtp(request, OTP));
+        assertThat(hold(accountId)).isEqualTo(20_000L);
+        assertThat(ledgerLines(request)).isEqualTo(1);
+    }
+
+    @Test
+    void a_payment_in_another_currency_than_the_account_is_refused() {
+        AuthorizationRequest euros = new AuthorizationRequest(UUID.randomUUID(), 1_000L, "EUR", "4970101234561234",
+                "12/27", "123", null, AuthorizationRequest.Channel.TERMINAL, "M-001", "FR", Instant.now());
+
+        assertRefused(service.authorize(euros), RefusalCode.SOLDE_INSUFFISANT);
+        assertThat(hold(accountId)).isZero();
+    }
+
+    @Test
+    void a_card_refusal_naming_an_account_this_bank_does_not_have_is_recorded() {
+        // before CFL-75 this broke the foreign key of authorizations.account_id: 500 instead of a refusal
+        cardServiceAnswers(CardCheckResult.BLOCKED, cardId, UUID.randomUUID());
+        AuthorizationRequest request = request(100L);
+
+        assertRefused(service.authorize(request), RefusalCode.CARTE_BLOQUEE);
+        assertThat(jdbc.queryForObject("SELECT account_id FROM authorizations WHERE transaction_id = ?",
+                UUID.class, request.transactionId())).isNull();
+    }
+
+    @Test
+    void a_card_refusal_keeps_a_known_account() {
+        cardServiceAnswers(CardCheckResult.BLOCKED);
+        AuthorizationRequest request = request(100L);
+
+        service.authorize(request);
+
+        assertThat(jdbc.queryForObject("SELECT account_id FROM authorizations WHERE transaction_id = ?",
+                UUID.class, request.transactionId())).isEqualTo(accountId);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private AuthorizationRequest request(long amountMinor) {
@@ -568,7 +728,7 @@ class AuthorizationServiceTest {
 
     private UUID insertAccount(long balanceCents) {
         return jdbc.queryForObject(
-                "INSERT INTO accounts (account_type, balance_cents) VALUES ('CHECKING', ?) RETURNING id",
+                "INSERT INTO accounts (account_type, balance_cents, owner_user_id, agent_id) VALUES ('CHECKING', ?, gen_random_uuid(), gen_random_uuid()) RETURNING id",
                 UUID.class, balanceCents);
     }
 
@@ -592,6 +752,25 @@ class AuthorizationServiceTest {
     private Long storedAmount(AuthorizationRequest request) {
         return jdbc.queryForObject("SELECT amount_cents FROM authorizations WHERE transaction_id = ?",
                 Long.class, request.transactionId());
+    }
+
+    private long balance(UUID account) {
+        return jdbc.queryForObject("SELECT balance_cents FROM accounts WHERE id = ?", Long.class, account);
+    }
+
+    private long hold(UUID account) {
+        return jdbc.queryForObject("SELECT hold_cents FROM accounts WHERE id = ?", Long.class, account);
+    }
+
+    private long spent(UUID card, LocalDate day) {
+        return jdbc.queryForObject(
+                "SELECT COALESCE(SUM(amount_cents), 0) FROM daily_spend WHERE card_id = ? AND spend_date = ?",
+                Long.class, card, day);
+    }
+
+    private int ledgerLines(AuthorizationRequest request) {
+        return jdbc.queryForObject("SELECT count(*) FROM ledger_entries WHERE operation_id = ?",
+                Integer.class, request.transactionId());
     }
 
     private int rows(AuthorizationRequest request) {

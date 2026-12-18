@@ -52,6 +52,57 @@ class IssuerSchemaMigrationTest {
     }
 
     @Test
+    void v4_is_applied() {
+        Integer applied = jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '4' AND success", Integer.class);
+        assertThat(applied).isEqualTo(1);
+    }
+
+    @Test
+    void an_account_needs_an_owner() {
+        // one failing statement per test: after an error PostgreSQL refuses the rest of the transaction
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO accounts (account_type, agent_id) VALUES ('CHECKING', gen_random_uuid())"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void an_account_needs_the_agent_who_opened_it() {
+        assertThatThrownBy(() -> jdbc.update(
+                "INSERT INTO accounts (account_type, owner_user_id) VALUES ('CHECKING', gen_random_uuid())"))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void a_new_account_is_active_and_in_mad() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThat(jdbc.queryForObject("SELECT status FROM accounts WHERE id = ?", String.class, account))
+                .isEqualTo("ACTIVE");
+        assertThat(jdbc.queryForObject("SELECT currency FROM accounts WHERE id = ?", String.class, account))
+                .isEqualTo("MAD");
+    }
+
+    @Test
+    void an_account_status_is_active_or_closed() {
+        UUID account = insertAccount("CHECKING", 0L);
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE accounts SET status = 'FROZEN' WHERE id = ?", account))
+                .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
+    void the_same_opening_key_creates_one_account() {
+        String insert = """
+                INSERT INTO accounts (account_type, owner_user_id, agent_id, idempotency_key)
+                VALUES ('CHECKING', gen_random_uuid(), gen_random_uuid(), 'opening-1')
+                """;
+        jdbc.update(insert);
+
+        assertThatThrownBy(() -> jdbc.update(insert)).isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @Test
     void an_unknown_card_and_a_wrong_cvv_can_be_recorded() {
         // CFL-74: card-service answers UNKNOWN_CARD / CVV_MISMATCH, the issuer stores the true reason
         for (String code : List.of("CARTE_INCONNUE", "CVV_INVALIDE")) {
@@ -235,7 +286,7 @@ class IssuerSchemaMigrationTest {
 
     private UUID insertAccount(String type, long balanceCents) {
         return jdbc.queryForObject(
-                "INSERT INTO accounts (account_type, balance_cents) VALUES (?, ?) RETURNING id",
+                "INSERT INTO accounts (account_type, balance_cents, owner_user_id, agent_id) VALUES (?, ?, gen_random_uuid(), gen_random_uuid()) RETURNING id",
                 UUID.class, type, balanceCents);
     }
 
