@@ -32,6 +32,7 @@ import com.cartati.issuer.authorization.dto.CardVerificationResponse;
 import com.cartati.issuer.authorization.exception.AuthorizationConflictException;
 import com.cartati.issuer.authorization.exception.AuthorizationNotFoundException;
 import com.cartati.issuer.authorization.exception.CardServiceUnavailableException;
+import com.cartati.issuer.authorization.messaging.CardOperationPublisher;
 import com.cartati.issuer.authorization.repository.AccountRepository;
 import com.cartati.issuer.authorization.repository.AuthorizationRepository;
 import com.cartati.issuer.authorization.repository.CardSnapshotRepository;
@@ -60,6 +61,8 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  *      available money (balance - hold)       -> SOLDE_INSUFFISANT
  *      CFL-75, same lock: reserve the amount (hold), ledger DEBIT line, daily_spend
  *      AUTORISEE + authorization code
+ * 6. CFL-158, in the transaction of every FINAL decision (AUTORISEE / REFUSEE) on a known card:
+ *      card.operation.recorded written to outbox_events, sent to card-service later by OutboxRelay
  * </pre>
  *
  * Every decision, approval or refusal, is saved: a duplicate request gets the same answer.
@@ -78,6 +81,7 @@ public class AuthorizationService {
     private final DailySpendRepository dailySpend;
     private final LedgerEntryRepository ledger;
     private final OtpChallengeRepository otpChallenges;
+    private final CardOperationPublisher operations;
     private final CardServiceClient cardService;
     private final AuthorizationCodeGenerator codeGenerator;
     private final OtpService otp;
@@ -89,7 +93,7 @@ public class AuthorizationService {
     public AuthorizationService(AuthorizationRepository authorizations, AccountRepository accounts,
                                 CardSnapshotRepository cardSnapshots, DailySpendRepository dailySpend,
                                 LedgerEntryRepository ledger, OtpChallengeRepository otpChallenges,
-                                CardServiceClient cardService,
+                                CardOperationPublisher operations, CardServiceClient cardService,
                                 AuthorizationCodeGenerator codeGenerator, OtpService otp,
                                 OtpProperties otpProperties, TransactionTemplate transaction, Clock clock) {
         this.authorizations = authorizations;
@@ -98,6 +102,7 @@ public class AuthorizationService {
         this.dailySpend = dailySpend;
         this.ledger = ledger;
         this.otpChallenges = otpChallenges;
+        this.operations = operations;
         this.cardService = cardService;
         this.codeGenerator = codeGenerator;
         this.otp = otp;
@@ -204,13 +209,23 @@ public class AuthorizationService {
         Instant now = clock.instant();
 
         // another request finished this payment while we were waiting for the lock: its answer stands
+        // (and its event was written by that request: none here)
         if (authorization.getStatus() != AuthorizationStatus.OTP_REQUIRED) {
             log.info("OTP reçu pour un paiement déjà décidé : réponse enregistrée renvoyée");
             return authorization;
         }
+        decideWithOtp(authorization, request, card, cardRefusal, now);
+        // CFL-158: same transaction. Nothing is written while the payment still waits for a code.
+        operations.authorizationDecided(authorization);
+        return authorization;
+    }
+
+    /** The answer to a code: changes the authorization, or leaves it OTP_REQUIRED while attempts are left. */
+    private void decideWithOtp(Authorization authorization, AuthorizationRequest request,
+                               CardVerificationResponse card, RefusalCode cardRefusal, Instant now) {
         if (cardRefusal != null) {
             authorization.refuse(null, cardRefusal, now);
-            return authorization;
+            return;
         }
         // the code must come with the card of the first request, not another one
         if (!Objects.equals(card.cardId(), authorization.getCardId())) {
@@ -222,14 +237,14 @@ public class AuthorizationService {
         if (found.isEmpty()) {
             log.warn("Aucun OTP enregistré pour ce paiement : refus");
             authorization.refuse(null, RefusalCode.OTP_INVALIDE, now);
-            return authorization;
+            return;
         }
         OtpChallenge challenge = found.get();
 
         if (challenge.isExpired(now)) {
             log.info("OTP expiré : refus");
             authorization.refuse(null, RefusalCode.OTP_INVALIDE, now);
-            return authorization;
+            return;
         }
         if (!otp.matches(challenge, request.otp())) {
             challenge.recordFailedAttempt();
@@ -238,7 +253,7 @@ public class AuthorizationService {
             if (left == 0) {
                 authorization.refuse(null, RefusalCode.OTP_INVALIDE, now);
             }
-            return authorization;   // still OTP_REQUIRED while attempts are left
+            return;   // still OTP_REQUIRED while attempts are left
         }
 
         log.info("OTP correct : contrôle des plafonds et du solde");
@@ -248,7 +263,6 @@ public class AuthorizationService {
         } else {
             authorization.refuse(decision.accountId(), decision.refusalCode(), now);
         }
-        return authorization;
     }
 
     // ── decision (rules 3 and 4) ────────────────────────────────────────────
@@ -345,12 +359,17 @@ public class AuthorizationService {
 
     /**
      * Runs the work in one transaction and answers the saved authorization. If the same transactionId
-     * was saved at the same moment by another request (primary key violation), that stored decision wins.
+     * was saved at the same moment by another request (primary key violation), that stored decision wins:
+     * this transaction rolls back, with its event (CFL-158), so a duplicate never sends a second one.
      */
     private AuthorizationResponse persist(AuthorizationRequest request, Supplier<Authorization> work) {
         Authorization saved;
         try {
-            saved = transaction.execute(status -> work.get());
+            saved = transaction.execute(status -> {
+                Authorization decided = work.get();
+                operations.authorizationDecided(decided);   // nothing for OTP_REQUIRED or an unknown card
+                return decided;
+            });
         } catch (DataIntegrityViolationException e) {
             Authorization winner = authorizations.findById(request.transactionId()).orElseThrow(() -> e);
             return replay(winner, request);

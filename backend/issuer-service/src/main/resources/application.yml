@@ -29,6 +29,7 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USER:cartati}
     password: ${RABBITMQ_PASSWORD:change-me}
+    publisher-confirm-type: simple   # the outbox marks an event sent only once RabbitMQ confirmed it (CFL-158)
     listener:
       simple:
         # Consumer of card.status.changed: 3 attempts, then the message is rejected without requeue and
@@ -60,6 +61,11 @@ cartati:
   # RabbitMQ consumers (CFL-157): card.status.changed fills card_snapshots (the limits of the cards).
   consumers:
     enabled: true
+  # Producer (CFL-158): OutboxRelay sends outbox_events (card.operation.recorded) to RabbitMQ.
+  outbox:
+    enabled: true
+    poll-ms: 500                   # a pass every 0.5 s
+    batch-size: 50                 # events sent per pass, oldest first
 
 eureka:
   client:

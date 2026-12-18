@@ -7,3 +7,7 @@ cartati:
   # CardStatusChangedListenerTest turns them on, with its own RabbitMQ container.
   consumers:
     enabled: false
+  # Nothing sent either: the events stay in outbox_events, where the tests read them.
+  # OutboxRelayTest turns the relay on, with its own RabbitMQ container.
+  outbox:
+    enabled: false
