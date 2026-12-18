@@ -25,7 +25,7 @@ All amounts are integer minor units (`amountMinor`, MAD cents). All errors are R
 | ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
 | ISS-03 | `POST /api/issuer/prepaid/{cardId}/topup` | C | issuer-service · authorization | P5 Btissam | C-10 |
 | ISS-04 | `POST /api/issuer/accounts/{accountId}/deposits` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
-| ISS-05 | amount spent today / this month per card | C | issuer-service · authorization | P5 Btissam | C-03, C-04 |
+| ISS-05 | `GET /api/issuer/cards/{cardId}/usage` (spent today / this month) | C | issuer-service · authorization | P5 Btissam | C-03, C-04 |
 | ISS-06 | `GET /api/issuer/otp/pending` | C | issuer-service · authorization | P5 Btissam | C-07 |
 | TOK-01 | `POST /api/tokens` (one-time wallet QR token) | B | fraud-service · token | P4 Safia | C-11b (read by A-06 in merchant-web) |
 | USR-02 | `PATCH /api/users/{id}/unblock` (+ unlock after 5 failures) | platform | user-service | P7 Mouad | D-03, G-04 |
@@ -170,14 +170,21 @@ Endpoints already wired (they exist today):
 - **Purpose:** The agent records a cash deposit at the counter.
 - **Request:**
   ```json
-  { "amountMinor": 100000, "label": "Dépôt espèces" }
+  { "amountMinor": 100000, "currency": "MAD", "label": "Dépôt espèces" }
   ```
-  With an `Idempotency-Key` header.
+  With an `Idempotency-Key` header. `label` is optional (100 characters at most).
 - **Response:** `200 AccountResponse` with the new balance.
   Errors:
-  - `422 VALIDATION_ERROR`: amount ≤ 0
+  - `400 VALIDATION_ERROR`: amount ≤ 0 or missing, currency other than MAD, no `Idempotency-Key` (400 as in common.yaml, not 422)
+  - `401 UNAUTHENTICATED`: no `X-User-Id`
   - `404 NOT_FOUND`: unknown account
-- **Notes:** AGENT and ADMIN only. Keep who made the deposit (`created_by`).
+  - `409 IDEMPOTENCY_CONFLICT`: same key with another deposit (account, amount, currency or label)
+  - `422 ACCOUNT_CLOSED`: closed account
+  - `422 MAX_BALANCE_EXCEEDED`: prepaid account above the `maxBalanceMinor` of its card
+- **Notes:**
+  - Done in CFL-156. AGENT and ADMIN only: the gateway already keeps `POST /api/issuer/accounts/**` to them.
+  - Under the account lock, in one transaction: balance + amount, one `deposits` row (`created_by` = the agent's `X-User-Id`), one `DEPOSIT` ledger line. The same key sent again credits nothing more.
+  - No `card.operation.recorded`: a deposit is on an account, not a card. To add if the app must show it in the history.
 
 ### ISS-05 — amount spent today / this month per card
 
@@ -185,8 +192,14 @@ Endpoints already wired (they exist today):
 - **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam
 - **Purpose:** Show how much of the daily and monthly limit is used. The issuer already computes it to decide an authorization.
 - **Request:** `GET /api/issuer/cards/{cardId}/usage`
-- **Response:** `200 { "spentTodayMinor": 45000, "spentThisMonthMinor": 380000 }`
-- **Notes:** Could also be merged into the `GET /api/cards/{cardId}/limits` response, but card-service would then call issuer-service. A separate issuer endpoint is simpler.
+- **Response:** `200 { "cardId": "…", "spentTodayMinor": 45000, "spentThisMonthMinor": 380000 }`
+  Errors:
+  - `401 UNAUTHENTICATED`: no `X-User-Id`
+  - `403 FORBIDDEN`: the card is not on an account of the caller
+  - `404 NOT_FOUND`: card unknown to the issuer
+- **Notes:**
+  - Done in CFL-156. Same figures as the limit check: approved payments, UTC days (today, and from the 1st of the month). A card that spent nothing gets 0 and 0.
+  - A separate issuer endpoint, not merged into `GET /api/cards/{cardId}/limits`: card-service does not need to call issuer-service. The gateway already routes `/api/issuer/cards/**`.
 
 ### ISS-06 — GET /api/issuer/otp/pending
 

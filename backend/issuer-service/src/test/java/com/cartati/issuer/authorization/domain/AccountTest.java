@@ -80,6 +80,35 @@ class AccountTest {
     }
 
     @Test
+    void a_deposit_raises_the_balance_and_the_available_money_not_the_hold() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        account.deposit(Money.mad(100_000));
+        account.reserve(Money.mad(30_000));
+        account.deposit(Money.mad(5_000));
+
+        assertThat(account.balance()).isEqualTo(Money.mad(105_000));
+        assertThat(account.hold()).isEqualTo(Money.mad(30_000));
+        assertThat(account.available()).isEqualTo(Money.mad(75_000));
+    }
+
+    @Test
+    void a_deposit_must_be_positive_and_in_the_account_currency() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        assertThatThrownBy(() -> account.deposit(Money.mad(0))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.deposit(Money.mad(-5))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.deposit(Money.ofMinor(100, "EUR")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(account.balance()).isEqualTo(Money.mad(0));
+    }
+
+    @Test
+    void a_new_account_is_not_closed() {
+        assertThat(Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW).isClosed()).isFalse();
+    }
+
+    @Test
     void to_string_shows_neither_the_owner_nor_the_agent() {
         Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
 

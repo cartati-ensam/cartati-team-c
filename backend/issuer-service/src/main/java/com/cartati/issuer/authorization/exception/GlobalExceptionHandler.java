@@ -82,6 +82,36 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
                 "Idempotency-Key déjà utilisée avec d'autres données (porteur, type ou devise)");
     }
 
+    /** 409: same Idempotency-Key, another deposit (CFL-156). */
+    @ExceptionHandler(DepositConflictException.class)
+    public ProblemDetail handleDepositConflict(DepositConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Identifiant déjà utilisé avec d'autres données",
+                "Idempotency-Key déjà utilisée pour un autre dépôt (compte, montant, devise ou libellé)");
+    }
+
+    /** 422: the deposit breaks a business rule (CFL-156): ACCOUNT_CLOSED or MAX_BALANCE_EXCEEDED. */
+    @ExceptionHandler(DepositRefusedException.class)
+    public ProblemDetail handleDepositRefused(DepositRefusedException ex) {
+        return switch (ex.getReason()) {
+            case ACCOUNT_CLOSED -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "ACCOUNT_CLOSED", "Compte fermé",
+                    "Un compte fermé ne reçoit pas de dépôt");
+            case MAX_BALANCE_EXCEEDED -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "MAX_BALANCE_EXCEEDED",
+                    "Plafond de solde dépassé", "Le solde dépasserait le plafond de la carte prépayée");
+        };
+    }
+
+    /** 404: a card the issuer does not know (CFL-156). */
+    @ExceptionHandler(CardNotFoundException.class)
+    public ProblemDetail handleCardNotFound(CardNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Carte inconnue", "Aucune carte avec cet identifiant");
+    }
+
+    /** 403: the card is not the caller's (CFL-156). */
+    @ExceptionHandler(CardAccessDeniedException.class)
+    public ProblemDetail handleCardAccessDenied(CardAccessDeniedException ex) {
+        return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Accès refusé", "Cette carte n'appartient pas à l'utilisateur");
+    }
+
     /** 400: a required header is missing or wrong. Names the header, never its value. */
     @ExceptionHandler(InvalidHeaderException.class)
     public ProblemDetail handleInvalidHeader(InvalidHeaderException ex) {
