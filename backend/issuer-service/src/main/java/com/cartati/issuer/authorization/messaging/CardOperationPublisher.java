@@ -12,8 +12,11 @@ import org.springframework.transaction.annotation.Transactional;
 
 import com.cartati.issuer.authorization.domain.Authorization;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
+import com.cartati.issuer.authorization.domain.CardSnapshot;
 import com.cartati.issuer.authorization.domain.OutboxEvent;
 import com.cartati.issuer.authorization.domain.RefusalCode;
+import com.cartati.issuer.authorization.repository.AccountRepository;
+import com.cartati.issuer.authorization.repository.CardSnapshotRepository;
 import com.cartati.issuer.authorization.repository.OutboxEventRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -30,11 +33,16 @@ public class CardOperationPublisher {
     private static final Logger log = LoggerFactory.getLogger(CardOperationPublisher.class);
 
     private final OutboxEventRepository outbox;
+    private final AccountRepository accounts;
+    private final CardSnapshotRepository cardSnapshots;
     private final ObjectMapper json;
     private final Clock clock;
 
-    public CardOperationPublisher(OutboxEventRepository outbox, ObjectMapper json, Clock clock) {
+    public CardOperationPublisher(OutboxEventRepository outbox, AccountRepository accounts,
+                                  CardSnapshotRepository cardSnapshots, ObjectMapper json, Clock clock) {
         this.outbox = outbox;
+        this.accounts = accounts;
+        this.cardSnapshots = cardSnapshots;
         this.json = json;
         this.clock = clock;
     }
@@ -67,10 +75,37 @@ public class CardOperationPublisher {
                 CardOperationRecordedEvent.AUTHORIZATION,
                 authorization.getCardId(), status, refusalCode,
                 authorization.getAmountCents(), authorization.getCurrency(), authorization.getMerchantId(),
-                null);                                  // balanceAfterMinor: to agree on with P6
+                availableAfter(authorization));
         outbox.save(new OutboxEvent(event.eventId(), event.eventType(), toJson(event), now));
         log.info("Événement {} ajouté à l'outbox : status={} eventId={}", event.eventType(), status,
                 event.eventId());
+    }
+
+    /**
+     * balanceAfterMinor (contract tag contracts-sprint-2): the AVAILABLE money of the account (balance − hold)
+     * after the decision, the figure of the app's home screen. Not the balance: an authorization only
+     * reserves (hold), the balance moves at the capture, so the history would show "−200 MAD" next to a
+     * balance that did not move. Same value after a refusal: nothing was reserved.
+     *
+     * <p>Read under the account lock (SELECT ... FOR UPDATE), in the transaction of the decision: an approval
+     * already holds this lock (decideUnderLock), so it waits for nothing; for a refusal, no other payment can
+     * change the figure before this event is saved. Never read again after the commit.
+     *
+     * <p>The account: the one of the decision, else the one of the card (a refusal on an OTP or on the card is
+     * saved without account). Null, so left out of the JSON, when it is unknown or holds another currency
+     * than the payment (the figure would be in the wrong currency).
+     */
+    private Long availableAfter(Authorization authorization) {
+        UUID accountId = authorization.getAccountId() != null
+                ? authorization.getAccountId()
+                : cardSnapshots.findById(authorization.getCardId()).map(CardSnapshot::getAccountId).orElse(null);
+        if (accountId == null) {
+            return null;
+        }
+        return accounts.findByIdForUpdate(accountId)
+                .filter(account -> account.holds(authorization.getCurrency()))
+                .map(account -> account.available().amountMinor())
+                .orElse(null);
     }
 
     private String toJson(CardOperationRecordedEvent event) {

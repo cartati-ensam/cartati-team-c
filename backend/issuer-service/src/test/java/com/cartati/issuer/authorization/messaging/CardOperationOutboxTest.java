@@ -56,10 +56,10 @@ class CardOperationOutboxTest {
     private static final String MASKED_PAN = "497010******1234";
     private static final String OTP = FakeOtpCodeGenerator.CODE;
 
-    /** Every field the schema allows except balanceAfterMinor (not sent yet), refusalCode added on a refusal. */
+    /** Every field the schema allows, refusalCode added on a refusal. */
     private static final List<String> APPROVAL_FIELDS = List.of("eventId", "eventType", "schemaVersion",
             "occurredAt", "operationId", "transactionId", "type", "cardId", "status", "amountMinor", "currency",
-            "merchantId");
+            "merchantId", "balanceAfterMinor");
 
     @Container
     @ServiceConnection
@@ -257,6 +257,126 @@ class CardOperationOutboxTest {
         service.authorize(withOtp(request, OTP));
 
         assertThat(single(request).get("occurredAt").asText()).isEqualTo("2027-02-14T10:02:00Z");
+    }
+
+    // ── balanceAfterMinor: the available money after the decision ─────────
+
+    @Test
+    void an_approval_sends_the_available_money_after_the_reservation_not_the_balance() {
+        AuthorizationRequest request = payment(20_000L);
+
+        service.authorize(request);
+
+        // 1 000 − 200 reserved = 800 available; the balance itself is still 1 000 (it moves at the capture)
+        assertThat(single(request).get("balanceAfterMinor").asLong()).isEqualTo(80_000L);
+        assertThat(jdbc.queryForObject("SELECT balance_cents FROM accounts WHERE id = ?", Long.class, accountId))
+                .isEqualTo(100_000L);
+    }
+
+    @Test
+    void money_already_reserved_by_an_earlier_payment_is_not_available() {
+        service.authorize(payment(10_000L));
+        AuthorizationRequest second = payment(20_000L);
+
+        service.authorize(second);
+
+        assertThat(single(second).get("balanceAfterMinor").asLong()).isEqualTo(70_000L);
+    }
+
+    @Test
+    void a_refusal_sends_the_available_money_unchanged() {
+        service.authorize(payment(10_000L));                  // 900 available
+        AuthorizationRequest refused = payment(150_000L);      // over the limit
+
+        service.authorize(refused);
+
+        JsonNode event = single(refused);
+        assertThat(event.get("refusalCode").asText()).isEqualTo("PLAFOND_DEPASSE");
+        assertThat(event.get("balanceAfterMinor").asLong()).isEqualTo(90_000L);
+    }
+
+    @Test
+    void a_blocked_card_sends_the_available_money_of_its_account() {
+        cardServiceAnswers(CardCheckResult.BLOCKED);
+        AuthorizationRequest request = payment(100L);
+
+        service.authorize(request);
+
+        assertThat(single(request).get("balanceAfterMinor").asLong()).isEqualTo(100_000L);
+    }
+
+    @Test
+    void an_online_payment_sends_the_available_money_once_approved_by_its_code() {
+        AuthorizationRequest request = ecommerce(20_000L);
+        service.authorize(request);
+
+        service.authorize(withOtp(request, OTP));
+
+        assertThat(single(request).get("balanceAfterMinor").asLong()).isEqualTo(80_000L);
+    }
+
+    @Test
+    void a_refusal_on_the_code_finds_the_account_through_the_card() {
+        // the authorization is saved WITHOUT account on an OTP refusal: the account comes from card_snapshots
+        AuthorizationRequest request = ecommerce(20_000L);
+        service.authorize(request);
+        service.authorize(withOtp(request, "000001"));
+        service.authorize(withOtp(request, "000002"));
+
+        service.authorize(withOtp(request, "000003"));
+
+        JsonNode event = single(request);
+        assertThat(event.get("refusalCode").asText()).isEqualTo("OTP_INVALIDE");
+        assertThat(event.get("balanceAfterMinor").asLong()).isEqualTo(100_000L);
+    }
+
+    @Test
+    void an_unknown_account_leaves_the_field_out() {
+        // card-service knows the card, but neither its account nor its limits are known here
+        UUID strangerCard = UUID.randomUUID();
+        cardService.behaviour = call -> new CardVerificationResponse(UUID.randomUUID(), CardCheckResult.OK,
+                strangerCard, UUID.randomUUID(), "CLASSIC", "ACTIVE", MASKED_PAN, Instant.now());
+        AuthorizationRequest request = payment(100L);
+
+        service.authorize(request);
+
+        JsonNode event = single(request);
+        assertThat(event.get("status").asText()).isEqualTo("REFUSEE");
+        assertThat(event.has("balanceAfterMinor")).isFalse();
+    }
+
+    @Test
+    void an_account_in_another_currency_leaves_the_field_out() {
+        AuthorizationRequest request = new AuthorizationRequest(UUID.randomUUID(), 100L, "EUR", PAN, "12/27",
+                "123", null, AuthorizationRequest.Channel.TERMINAL, "M-001", "MA", Instant.now());
+
+        service.authorize(request);
+
+        JsonNode event = single(request);
+        assertThat(event.get("refusalCode").asText()).isEqualTo("SOLDE_INSUFFISANT");
+        assertThat(event.has("balanceAfterMinor")).isFalse();
+    }
+
+    @Test
+    void two_payments_at_the_same_time_each_send_the_figure_after_their_own_reservation() throws Exception {
+        // card-service is slow, so both payments reach the account lock together: one waits for the other
+        cardService.behaviour = call -> {
+            pause(300);
+            return okAnswer();
+        };
+        AuthorizationRequest first = payment(10_000L);
+        AuthorizationRequest second = payment(20_000L);
+
+        CompletableFuture<?> a = CompletableFuture.supplyAsync(() -> service.authorize(first));
+        CompletableFuture<?> b = CompletableFuture.supplyAsync(() -> service.authorize(second));
+        a.get(10, TimeUnit.SECONDS);
+        b.get(10, TimeUnit.SECONDS);
+
+        // the one that ran second sees both reservations (700), the other only its own: 900 or 800
+        List<Long> figures = List.of(single(first).get("balanceAfterMinor").asLong(),
+                single(second).get("balanceAfterMinor").asLong());
+        assertThat(figures).isIn(List.of(90_000L, 70_000L),    // first, then second
+                                 List.of(70_000L, 80_000L));   // second, then first
     }
 
     // ── duplicates ──────────────────────────────────────────────────────────

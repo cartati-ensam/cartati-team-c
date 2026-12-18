@@ -14,8 +14,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
  * <ul>
  *   <li>Never a PAN, CVV or OTP: the card is named by its cardId only.</li>
  *   <li>Empty fields are left out of the JSON (the schema refuses null, e.g. refusalCode of an approval).</li>
- *   <li>balanceAfterMinor is optional and not sent yet: its meaning (balance or available) is to agree on
- *       with card-service (P6).</li>
+ *   <li>balanceAfterMinor is the AVAILABLE money of the account (balance − hold) after the decision, for
+ *       approvals and refusals alike (agreed with card-service, P6, contract tag contracts-sprint-2). Left
+ *       out when the account is unknown.</li>
  * </ul>
  */
 @JsonInclude(JsonInclude.Include.NON_NULL)
