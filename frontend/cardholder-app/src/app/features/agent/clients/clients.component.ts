@@ -12,7 +12,7 @@ import { holderStatus } from '../holder-status';
 type Filter = 'ALL' | 'ACTIF' | 'BLOQUE' | 'VERROUILLE';
 const SIZE = 10;
 
-/** G-02 · Clients — /agent/clients. Table with status chips, search, pagination. card-service: CRD-07. */
+/** G-02 · Clients — /agent/clients. Table with status chips, search, pagination. card-service: GET /api/cardholders (CFL-155). */
 @Component({
   selector: 'app-clients',
   standalone: true,

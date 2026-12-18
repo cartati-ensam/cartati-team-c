@@ -75,7 +75,9 @@ class CardEventsIntegrationTest {
     @Test
     void issuing_then_blocking_a_card_sends_two_events_in_order() throws Exception {
         String cardId = issueCard();
-        mvc.perform(post("/api/cards/{id}/block", cardId)).andExpect(status().isOk());
+        mvc.perform(post("/api/cards/{id}/block", cardId)
+                .header("X-User-Id", UUID.randomUUID().toString()).header("X-User-Roles", "AGENT"))
+                .andExpect(status().isOk());
 
         JsonNode issued = receiveFor(cardId);
         JsonNode blocked = receiveFor(cardId);
@@ -117,7 +119,8 @@ class CardEventsIntegrationTest {
 
     private String issueCard() throws Exception {
         String holder = mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("userId", UUID.randomUUID()))))
+                        .content(json.writeValueAsString(Map.of("userId", UUID.randomUUID(),
+                                "firstName", "Amina", "lastName", "Alaoui", "phoneNumber", "0612345678"))))
                 .andReturn().getResponse().getContentAsString();
         String issued = mvc.perform(post("/api/cards").contentType(MediaType.APPLICATION_JSON)
                         .content(json.writeValueAsString(Map.of(

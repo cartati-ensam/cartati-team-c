@@ -2,7 +2,10 @@ package com.cartati.card.exception;
 
 import org.springframework.http.HttpStatus;
 
-/** Limits that cannot be accepted: daily above monthly (LIMITS_INVALID) or above the ceiling (LIMIT_TOO_HIGH). */
+/**
+ * Limits that cannot be accepted, always 400:
+ * outside the bounds (VALIDATION_ERROR, CFL-155) or daily above monthly (LIMITS_INVALID).
+ */
 public class InvalidLimitsException extends BusinessException {
 
     private InvalidLimitsException(String code, String message) {
@@ -14,8 +17,8 @@ public class InvalidLimitsException extends BusinessException {
                 "Le plafond journalier ne peut pas dépasser le plafond mensuel");
     }
 
-    public static InvalidLimitsException tooHigh(String which, long maxMinor) {
-        return new InvalidLimitsException("LIMIT_TOO_HIGH",
-                "Plafond " + which + " trop élevé : maximum " + maxMinor + " centimes");
+    public static InvalidLimitsException outOfBounds(String which, long minMinor, long maxMinor) {
+        return new InvalidLimitsException("VALIDATION_ERROR",
+                "Plafond " + which + " hors bornes : entre " + minMinor + " et " + maxMinor + " centimes");
     }
 }

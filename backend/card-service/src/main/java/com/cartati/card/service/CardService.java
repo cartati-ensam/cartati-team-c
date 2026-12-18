@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 import com.cartati.card.config.CardProperties;
 import com.cartati.card.config.LimitsProperties;
 import com.cartati.card.domain.Card;
+import com.cartati.card.domain.CardHolder;
 import com.cartati.card.domain.CardLimits;
 import com.cartati.card.domain.CardStatus;
 import com.cartati.card.domain.CardStatusHistory;
@@ -33,7 +34,7 @@ public class CardService {
 
     private static final Logger log = LoggerFactory.getLogger(CardService.class);
     private static final int MAX_NUMBER_ATTEMPTS = 5;
-    static final String SYSTEM_ACTOR = "SYSTEM";   // replaced by the user from the JWT once the gateway sets it
+    static final String SYSTEM_ACTOR = "SYSTEM";   // issuance: the first history row (null -> ACTIVE)
 
     private final CardRepository cards;
     private final CardHolderRepository holders;
@@ -44,13 +45,14 @@ public class CardService {
     private final CardProperties properties;
     private final LimitsProperties limitsProperties;
     private final CardEventPublisher events;
+    private final AccessPolicy access;
     private final Clock clock;
 
     @SuppressWarnings("java:S107")
     public CardService(CardRepository cards, CardHolderRepository holders, CardStatusHistoryRepository history,
                        CardLimitsRepository limits, CardNumberGenerator generator, CardCrypto crypto,
                        CardProperties properties, LimitsProperties limitsProperties, CardEventPublisher events,
-                       Clock clock) {
+                       AccessPolicy access, Clock clock) {
         this.cards = cards;
         this.holders = holders;
         this.history = history;
@@ -60,6 +62,7 @@ public class CardService {
         this.properties = properties;
         this.limitsProperties = limitsProperties;
         this.events = events;
+        this.access = access;
         this.clock = clock;
     }
 
@@ -89,16 +92,19 @@ public class CardService {
         return new IssuedCardResponse(CardResponse.from(card), pan, cvv);
     }
 
+    /** One card, masked. 404 if unknown, 403 if it is not the caller's (unless AGENT or ADMIN). */
     @Transactional(readOnly = true)
-    public Card get(UUID id) {
-        return cards.findById(id).orElseThrow(() -> new CardNotFoundException(id));
+    public Card get(UUID id, CallerIdentity caller) {
+        Card card = cards.findById(id).orElseThrow(() -> new CardNotFoundException(id));
+        access.checkCard(card, caller);
+        return card;
     }
 
+    /** The holder's cards, newest first. 404 if unknown, 403 if not the caller's (unless AGENT or ADMIN). */
     @Transactional(readOnly = true)
-    public List<Card> listForHolder(UUID holderId) {
-        if (!holders.existsById(holderId)) {
-            throw new CardHolderNotFoundException(holderId);
-        }
+    public List<Card> listForHolder(UUID holderId, CallerIdentity caller) {
+        CardHolder holder = holders.findById(holderId).orElseThrow(() -> new CardHolderNotFoundException(holderId));
+        access.checkHolder(holder, caller);
         return cards.findByHolderIdOrderByCreatedAtDesc(holderId);
     }
 

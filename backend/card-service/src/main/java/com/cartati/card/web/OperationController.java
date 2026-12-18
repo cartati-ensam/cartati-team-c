@@ -30,7 +30,8 @@ public class OperationController {
     @GetMapping("/{operationId}")
     public OperationDetailResponse get(@PathVariable UUID operationId,
                                        @RequestParam(required = false) OperationType type,
-                                       @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId) {
-        return operations.detail(operationId, type, Caller.userId(userId));
+                                       @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+                                       @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        return operations.detail(operationId, type, Caller.from(userId, roles));
     }
 }

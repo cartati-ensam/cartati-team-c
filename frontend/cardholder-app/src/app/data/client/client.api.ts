@@ -21,10 +21,25 @@ export interface OperationQuery { type: OperationFilter; cardId?: string; page: 
 export interface TopupResult { card: Card; account: Account }
 
 /**
- * Bounds until card-service exposes them (CRD-05). Max values = max-daily-minor / max-monthly-minor of card-service
- * application.yml; card-service has no minimum, the UI uses 100 MAD so a slider cannot reach 0.
+ * The bounds of card-service application.yml (min-/max-daily-minor, min-/max-monthly-minor). Used by the mock, and
+ * in HTTP mode only if a response has no bounds: card-service sends them since CFL-155.
  */
 export const DEFAULT_BOUNDS = { dailyMin: 10000, dailyMax: 5000000, monthlyMin: 10000, monthlyMax: 20000000 };
+
+/** card-service CardLimitsResponse (CFL-155): the bounds use the backend names, all in cents. */
+interface CardLimitsResponse {
+  cardId: string;
+  dailyLimitMinor: number;
+  monthlyLimitMinor: number;
+  bounds?: { dailyMinMinor: number; dailyMaxMinor: number; monthlyMinMinor: number; monthlyMaxMinor: number };
+}
+
+function toCardLimits(l: CardLimitsResponse): CardLimits {
+  const b = l.bounds;
+  return { dailyLimitMinor: l.dailyLimitMinor, monthlyLimitMinor: l.monthlyLimitMinor,
+    bounds: b ? { dailyMin: b.dailyMinMinor, dailyMax: b.dailyMaxMinor, monthlyMin: b.monthlyMinMinor, monthlyMax: b.monthlyMaxMinor }
+      : DEFAULT_BOUNDS };
+}
 
 /**
  * Cardholder space (role CLIENT).
@@ -109,15 +124,16 @@ export class HttpClientApi extends ClientApi {
     return this.http.post<Card>(`${this.base}/cards/${cardId}/oppose`, { reason });
   }
 
-  /** Exists: GET /api/cards/{id}/limits. Bounds (CRD-05) and usage (ISS-05) are not returned yet: defaults are used. */
+  /** Exists: GET /api/cards/{id}/limits, with the bounds since CFL-155. Usage (ISS-05) is not returned yet. */
   limits(cardId: string): Observable<CardLimits> {
-    // TODO(MISSING-ENDPOINT: CRD-05) bounds; TODO(MISSING-ENDPOINT: ISS-05) amount spent today / this month.
-    return this.http.get<CardLimits>(`${this.base}/cards/${cardId}/limits`).pipe(map((l) => ({ ...l, bounds: l.bounds ?? DEFAULT_BOUNDS })));
+    // TODO(MISSING-ENDPOINT: ISS-05) amount spent today / this month.
+    return this.http.get<CardLimitsResponse>(`${this.base}/cards/${cardId}/limits`).pipe(map(toCardLimits));
   }
 
-  /** Exists: PUT /api/cards/{id}/limits */
+  /** Exists: PUT /api/cards/{id}/limits. Outside the bounds: 400 VALIDATION_ERROR; daily above monthly: 400 LIMITS_INVALID. */
   updateLimits(cardId: string, dailyLimitMinor: number, monthlyLimitMinor: number): Observable<CardLimits> {
-    return this.http.put<CardLimits>(`${this.base}/cards/${cardId}/limits`, { dailyLimitMinor, monthlyLimitMinor });
+    return this.http.put<CardLimitsResponse>(`${this.base}/cards/${cardId}/limits`, { dailyLimitMinor, monthlyLimitMinor })
+      .pipe(map(toCardLimits));
   }
 
   /** Exists (CFL-77): GET /api/cardholders/{id}/operations, fed by card.operation.recorded. Owner only. */

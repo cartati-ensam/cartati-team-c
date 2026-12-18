@@ -33,7 +33,6 @@ import com.cartati.card.dto.OperationResponse;
 import com.cartati.card.dto.PageResponse;
 import com.cartati.card.exception.CardHolderNotFoundException;
 import com.cartati.card.exception.CardNotFoundException;
-import com.cartati.card.exception.ForbiddenException;
 import com.cartati.card.exception.InvalidEventException;
 import com.cartati.card.exception.InvalidQueryException;
 import com.cartati.card.exception.OperationNotFoundException;
@@ -49,8 +48,8 @@ import com.cartati.card.repository.CardTransactionRepository;
  * card_transactions, both with "ON CONFLICT DO NOTHING", in ONE transaction. A message delivered twice, or
  * the same operation sent again under a new eventId, leaves exactly one line.
  *
- * <p>Reading: a cardholder sees only their own history. The caller is X-User-Id, set by the gateway from the
- * JWT; it must be the user_id of the cardholder. AGENT and ADMIN access would need the role from the gateway.
+ * <p>Reading: a cardholder sees only their own history; an AGENT or ADMIN sees any (CFL-155, {@link AccessPolicy}).
+ * The caller comes from X-User-Id and X-User-Roles, set by the gateway from the JWT.
  */
 @Service
 public class CardOperationService {
@@ -66,13 +65,15 @@ public class CardOperationService {
     private final CardRepository cards;
     private final CardHolderRepository holders;
     private final JdbcTemplate jdbc;
+    private final AccessPolicy access;
 
     public CardOperationService(CardTransactionRepository transactions, CardRepository cards,
-                                CardHolderRepository holders, JdbcTemplate jdbc) {
+                                CardHolderRepository holders, JdbcTemplate jdbc, AccessPolicy access) {
         this.transactions = transactions;
         this.cards = cards;
         this.holders = holders;
         this.jdbc = jdbc;
+        this.access = access;
     }
 
     // ── writing (consumer of card.operation.recorded) ─────────────────────────
@@ -141,13 +142,13 @@ public class CardOperationService {
      * @param month  "YYYY-MM" (UTC), or null for all
      */
     @Transactional(readOnly = true)
-    public PageResponse<OperationResponse> history(UUID holderId, UUID callerUserId, UUID cardId,
+    public PageResponse<OperationResponse> history(UUID holderId, CallerIdentity caller, UUID cardId,
                                                    OperationType type, String month, int page, int size) {
         if (page < 0 || size < 1 || size > MAX_PAGE_SIZE) {
             throw new InvalidQueryException("page >= 0 et 1 <= size <= " + MAX_PAGE_SIZE);
         }
         CardHolder holder = holders.findById(holderId).orElseThrow(() -> new CardHolderNotFoundException(holderId));
-        checkOwner(holder, callerUserId);
+        access.checkHolder(holder, caller);
 
         Map<UUID, Card> holderCards = cards.findByHolderIdOrderByCreatedAtDesc(holderId).stream()
                 .collect(Collectors.toMap(Card::getId, Function.identity()));
@@ -181,7 +182,7 @@ public class CardOperationService {
      *             first one recorded
      */
     @Transactional(readOnly = true)
-    public OperationDetailResponse detail(UUID operationId, OperationType type, UUID callerUserId) {
+    public OperationDetailResponse detail(UUID operationId, OperationType type, CallerIdentity caller) {
         CardTransaction operation = transactions.findByOperationIdOrderByOccurredAtAsc(operationId).stream()
                 .filter(t -> type == null || t.getType() == type)
                 .findFirst()
@@ -190,7 +191,7 @@ public class CardOperationService {
                 .orElseThrow(() -> new OperationNotFoundException(operationId));
         CardHolder holder = holders.findById(card.getHolderId())
                 .orElseThrow(() -> new OperationNotFoundException(operationId));
-        checkOwner(holder, callerUserId);
+        access.checkHolder(holder, caller);
 
         List<OperationResponse> related = operation.getTransactionId() == null ? List.of()
                 : transactions.findByTransactionIdOrderByOccurredAtAsc(operation.getTransactionId()).stream()
@@ -200,12 +201,6 @@ public class CardOperationService {
                         .map(t -> OperationResponse.from(t, card.getPanMasked()))
                         .toList();
         return new OperationDetailResponse(OperationResponse.from(operation, card.getPanMasked()), related);
-    }
-
-    private static void checkOwner(CardHolder holder, UUID callerUserId) {
-        if (!holder.getUserId().equals(callerUserId)) {
-            throw new ForbiddenException();
-        }
     }
 
     private static YearMonth parseMonth(String month) {

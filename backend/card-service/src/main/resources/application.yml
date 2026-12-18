@@ -49,6 +49,8 @@ cartati:
     limits:                               # cents (MAD x 100)
       default-daily-minor: 500000         # 5 000 MAD/day, given to every new card
       default-monthly-minor: 2000000      # 20 000 MAD/month
+      min-daily-minor: 10000              # 100 MAD/day: lowest limit a holder can set
+      min-monthly-minor: 10000            # 100 MAD/month
       max-daily-minor: 5000000            # 50 000 MAD/day: highest limit a holder can set
       max-monthly-minor: 20000000         # 200 000 MAD/month
   consumers:
