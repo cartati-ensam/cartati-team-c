@@ -56,8 +56,13 @@ cartati:
   # One-time code of online payments (CFL-81). See OtpProperties.
   otp:
     secret: ${OTP_HMAC_SECRET}     # no default on purpose: the service does not start without the key
+    encryption-key: ${OTP_ENCRYPTION_KEY}   # CFL-84, 32 random bytes in Base64. No default either
     ttl: 5m                        # validity of a code
     max-attempts: 3                # wrong codes allowed, then OTP_INVALIDE
+  # CFL-84: every minute, wipe the encrypted codes that expired without being used. See OtpCodeCleanup.
+  otp-cleanup:
+    enabled: true
+    every: 60s
   # RabbitMQ consumers (CFL-157): card.status.changed fills card_snapshots (the limits of the cards).
   consumers:
     enabled: true

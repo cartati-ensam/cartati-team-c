@@ -3,6 +3,7 @@
 cartati:
   otp:
     secret: test-only-secret-not-used-anywhere-else-0123456789
+    encryption-key: dGVzdC1vbmx5LWtleS1ub3QtdXNlZC1hbnl3aGVyZSE=   # "test-only-key-not-used-anywhere!"
   # No RabbitMQ in most tests: the listeners do not start, so nothing connects to a broker.
   # CardStatusChangedListenerTest turns them on, with its own RabbitMQ container.
   consumers:
@@ -10,4 +11,7 @@ cartati:
   # Nothing sent either: the events stay in outbox_events, where the tests read them.
   # OutboxRelayTest turns the relay on, with its own RabbitMQ container.
   outbox:
+    enabled: false
+  # No background cleanup of expired OTP codes: OtpCodeCleanupTest calls it itself.
+  otp-cleanup:
     enabled: false
