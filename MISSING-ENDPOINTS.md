@@ -217,13 +217,13 @@ Endpoints already wired (they exist today):
 - **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam
 - **Purpose:** In this project there is no SMS: the client reads the code of a pending challenge in the app, then types it on the merchant page.
 - **Request:** no body; the holder comes from `X-User-Id`.
-- **Response:** `200` or `204` when nothing is pending:
+- **Response:** `200` with the newest code waiting, `204` when nothing is pending, `401` without `X-User-Id`. Both 200 and 204 carry `Cache-Control: no-store`:
   ```json
-  { "transactionId": "…", "code": "482913", "merchantName": "Jumia", "amountMinor": 129900, "currency": "MAD", "maskedPan": "497010******1234", "expiresAt": "2026-12-17T10:05:00Z" }
+  { "transactionId": "…", "code": "482913", "amountMinor": 129900, "currency": "MAD", "merchantId": "M-001", "maskedPan": "497010******1234", "expiresAt": "2026-12-17T10:05:00Z" }
   ```
 - **Notes:**
-  - The OTP is stored as `OTP_HMAC_SECRET` HMAC; this endpoint must return the clear code only to its owner and never log it.
-  - Needs an agreement between P5 Btissam and P6 Soufiane on where the clear code is kept (short TTL, wiped after use).
+  - Done in CFL-84. `merchantId` instead of `merchantName`: the issuer only receives the merchant id from the switch.
+  - The code is checked with its `OTP_HMAC_SECRET` HMAC, and kept AES-256-GCM encrypted (`OTP_ENCRYPTION_KEY`) only while the payment waits: wiped once it is decided or expired. Only the owner of the account gets it; it is never logged.
 
 ### TOK-01 — POST /api/tokens
 

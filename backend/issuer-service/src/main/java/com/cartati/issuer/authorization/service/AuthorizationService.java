@@ -68,7 +68,8 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  * Every decision, approval or refusal, is saved: a duplicate request gets the same answer.
  * The card-service call is made BEFORE any transaction, so nothing is locked while waiting
  * for the network. A payment is never accepted when something is unknown.
- * The one-time code is never logged, never stored, never returned: only its hash is kept.
+ * The one-time code is never logged nor stored in clear: its hash checks it, and an encrypted copy lets its
+ * owner read it in the app until the payment is decided (CFL-84, PendingOtpService).
  */
 @Service
 public class AuthorizationService {
@@ -163,20 +164,22 @@ public class AuthorizationService {
 
     /**
      * Step 3: saves OTP_REQUIRED and the hash of a new code in ONE transaction (the challenge
-     * needs its authorization: foreign key). The code itself is never logged nor stored.
+     * needs its authorization: foreign key). The code itself is never logged nor stored in clear.
      */
     private AuthorizationResponse askForOtp(AuthorizationRequest request, CardVerificationResponse card) {
         String code = otp.generate();
-        // TODO CFL-84: give the code to the cardholder (decided with P6). Until then it is only hashed.
         Instant now = clock.instant();
         Instant expiresAt = now.plus(otpProperties.ttl());
         String codeHash = otp.hash(request.transactionId(), code);
+        // CFL-84: kept encrypted, so its owner reads it in the app (GET /api/issuer/otp/pending)
+        String codeEncrypted = otp.encrypt(request.transactionId(), code);
 
         return persist(request, () -> {
             Authorization saved = authorizations.saveAndFlush(Authorization.otpRequired(request.transactionId(),
                     card.cardId(), request.amountMinor(), request.currency(), request.merchantId(),
                     card.maskedPan(), now));
-            otpChallenges.saveAndFlush(OtpChallenge.create(request.transactionId(), codeHash, expiresAt, now));
+            otpChallenges.saveAndFlush(OtpChallenge.create(request.transactionId(), codeHash, codeEncrypted,
+                    expiresAt, now));
             log.info("OTP demandé, valable jusqu'à {}", expiresAt);
             return saved;
         });
@@ -215,6 +218,10 @@ public class AuthorizationService {
             return authorization;
         }
         decideWithOtp(authorization, request, card, cardRefusal, now);
+        if (authorization.getStatus() != AuthorizationStatus.OTP_REQUIRED) {
+            // CFL-84: decided, the code is of no use any more: nobody can read it again in the app
+            otpChallenges.findByTransactionId(request.transactionId()).ifPresent(OtpChallenge::forgetCode);
+        }
         // CFL-158: same transaction. Nothing is written while the payment still waits for a code.
         operations.authorizationDecided(authorization);
         return authorization;

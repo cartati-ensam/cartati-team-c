@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -19,6 +20,7 @@ import com.cartati.issuer.authorization.domain.OtpChallenge;
 class OtpServiceTest {
 
     private static final String SECRET = "test-only-secret-not-used-anywhere-else-0123456789";
+    private static final String KEY = "dGVzdC1vbmx5LWtleS1ub3QtdXNlZC1hbnl3aGVyZSE=";
     private static final String CODE = "048213";
     private static final Instant NOW = Instant.parse("2027-02-14T10:00:00Z");
 
@@ -107,6 +109,57 @@ class OtpServiceTest {
         assertThat(otp.matches(otherPayment, CODE)).isFalse();
     }
 
+    // ── encrypted copy for the app (CFL-84) ─────────────────────────────────
+
+    @Test
+    void an_encrypted_code_is_read_back_for_its_payment() {
+        String stored = otp.encrypt(transactionId, CODE);
+
+        assertThat(otp.decrypt(transactionId, stored)).contains(CODE);
+    }
+
+    @Test
+    void the_stored_value_never_shows_the_code_and_fits_the_column() {
+        String stored = otp.encrypt(transactionId, CODE);
+
+        assertThat(stored).doesNotContain(CODE).hasSizeLessThanOrEqualTo(64);   // code_encrypted VARCHAR(64)
+    }
+
+    @Test
+    void the_same_code_is_encrypted_differently_each_time() {
+        // a new random IV each time: two equal codes cannot be spotted in the database
+        assertThat(otp.encrypt(transactionId, CODE)).isNotEqualTo(otp.encrypt(transactionId, CODE));
+    }
+
+    @Test
+    void an_encrypted_code_copied_onto_another_payment_cannot_be_read() {
+        String stored = otp.encrypt(transactionId, CODE);
+
+        assertThat(otp.decrypt(UUID.randomUUID(), stored)).isEmpty();
+    }
+
+    @Test
+    void a_value_modified_in_the_database_cannot_be_read() {
+        byte[] bytes = Base64.getDecoder().decode(otp.encrypt(transactionId, CODE));
+        bytes[bytes.length - 1] ^= 1;   // one bit changed
+
+        assertThat(otp.decrypt(transactionId, Base64.getEncoder().encodeToString(bytes))).isEmpty();
+    }
+
+    @Test
+    void another_key_cannot_read_the_code() {
+        OtpService otherKey = new OtpService(new OtpProperties(SECRET, "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+                Duration.ofMinutes(5), 3), () -> CODE);
+
+        assertThat(otherKey.decrypt(transactionId, otp.encrypt(transactionId, CODE))).isEmpty();
+    }
+
+    @Test
+    void garbage_is_not_read_as_a_code() {
+        assertThat(otp.decrypt(transactionId, "not base64 !")).isEmpty();
+        assertThat(otp.decrypt(transactionId, "AAAA")).isEmpty();
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private OtpChallenge challengeFor(String code) {
@@ -114,6 +167,6 @@ class OtpServiceTest {
     }
 
     private static OtpService service(String secret, OtpCodeGenerator generator) {
-        return new OtpService(new OtpProperties(secret, Duration.ofMinutes(5), 3), generator);
+        return new OtpService(new OtpProperties(secret, KEY, Duration.ofMinutes(5), 3), generator);
     }
 }

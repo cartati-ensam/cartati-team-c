@@ -3,11 +3,17 @@ package com.cartati.issuer.authorization.service;
 import java.nio.charset.StandardCharsets;
 import java.security.InvalidKeyException;
 import java.security.MessageDigest;
+import java.security.GeneralSecurityException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Optional;
 import java.util.UUID;
 
+import javax.crypto.Cipher;
 import javax.crypto.Mac;
+import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.stereotype.Service;
@@ -25,18 +31,29 @@ import com.cartati.issuer.authorization.domain.OtpChallenge;
  * The transactionId is part of the hashed text, so the same code gives a different hash for
  * another payment: a hash copied from one payment is useless for another one.
  *
- * Never log, store or return the code itself: it only exists in the memory of one request.
+ * CFL-84: the code is also ENCRYPTED with AES-256-GCM and a second key (OTP_ENCRYPTION_KEY), so that its
+ * owner can read it in the app (no SMS in CARTATI). GCM also detects any change of the stored value, and
+ * the transactionId is bound to it (associated data): an encrypted code copied onto another payment cannot
+ * be read. A new random IV for each code.
+ *
+ * Never log the code nor store it in clear: only GET /api/issuer/otp/pending gives it, to its owner.
  */
 @Service
 public class OtpService {
 
     private static final String ALGORITHM = "HmacSHA256";
+    private static final String CIPHER = "AES/GCM/NoPadding";
+    private static final int IV_BYTES = 12;          // the size recommended for GCM
+    private static final int TAG_BITS = 128;
 
     private final SecretKeySpec key;
+    private final SecretKeySpec encryptionKey;
+    private final SecureRandom random = new SecureRandom();
     private final OtpCodeGenerator generator;
 
     public OtpService(OtpProperties properties, OtpCodeGenerator generator) {
         this.key = new SecretKeySpec(properties.secret().getBytes(StandardCharsets.UTF_8), ALGORITHM);
+        this.encryptionKey = new SecretKeySpec(properties.encryptionKeyBytes(), "AES");
         this.generator = generator;
     }
 
@@ -63,6 +80,45 @@ public class OtpService {
         byte[] expected = challenge.getCodeHash().getBytes(StandardCharsets.US_ASCII);
         byte[] actual = hash(challenge.getTransactionId(), typedCode).getBytes(StandardCharsets.US_ASCII);
         return MessageDigest.isEqual(expected, actual);
+    }
+
+    /** The value stored in otp_challenges.code_encrypted: Base64 of IV + encrypted code + tag. */
+    public String encrypt(UUID transactionId, String code) {
+        byte[] iv = new byte[IV_BYTES];
+        random.nextBytes(iv);
+        try {
+            Cipher cipher = Cipher.getInstance(CIPHER);   // not thread-safe: one per call
+            cipher.init(Cipher.ENCRYPT_MODE, encryptionKey, new GCMParameterSpec(TAG_BITS, iv));
+            cipher.updateAAD(transactionId.toString().getBytes(StandardCharsets.US_ASCII));
+            byte[] encrypted = cipher.doFinal(code.getBytes(StandardCharsets.US_ASCII));
+            byte[] stored = new byte[IV_BYTES + encrypted.length];
+            System.arraycopy(iv, 0, stored, 0, IV_BYTES);
+            System.arraycopy(encrypted, 0, stored, IV_BYTES, encrypted.length);
+            return Base64.getEncoder().encodeToString(stored);
+        } catch (GeneralSecurityException e) {
+            // AES-GCM is part of every Java runtime: this cannot happen with a 32-byte key
+            throw new IllegalStateException("AES-GCM unavailable", e);
+        }
+    }
+
+    /**
+     * The code back, for its owner only. Empty when the value cannot be read: another key (the key was
+     * changed), another payment, or a value modified in the database. The reason is never more precise.
+     */
+    public Optional<String> decrypt(UUID transactionId, String stored) {
+        try {
+            byte[] bytes = Base64.getDecoder().decode(stored);
+            if (bytes.length <= IV_BYTES) {
+                return Optional.empty();
+            }
+            Cipher cipher = Cipher.getInstance(CIPHER);
+            cipher.init(Cipher.DECRYPT_MODE, encryptionKey, new GCMParameterSpec(TAG_BITS, bytes, 0, IV_BYTES));
+            cipher.updateAAD(transactionId.toString().getBytes(StandardCharsets.US_ASCII));
+            byte[] code = cipher.doFinal(bytes, IV_BYTES, bytes.length - IV_BYTES);
+            return Optional.of(new String(code, StandardCharsets.US_ASCII));
+        } catch (GeneralSecurityException | IllegalArgumentException e) {
+            return Optional.empty();
+        }
     }
 
     private byte[] hmac(String text) {

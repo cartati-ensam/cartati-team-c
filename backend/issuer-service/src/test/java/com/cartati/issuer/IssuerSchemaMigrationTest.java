@@ -59,6 +59,17 @@ class IssuerSchemaMigrationTest {
     }
 
     @Test
+    void v5_is_applied_and_the_encrypted_code_can_be_wiped() {
+        Integer applied = jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '5' AND success", Integer.class);
+        assertThat(applied).isEqualTo(1);
+        assertThat(jdbc.queryForObject("""
+                SELECT is_nullable FROM information_schema.columns
+                WHERE table_name = 'otp_challenges' AND column_name = 'code_encrypted'
+                """, String.class)).isEqualTo("YES");
+    }
+
+    @Test
     void an_account_needs_an_owner() {
         // one failing statement per test: after an error PostgreSQL refuses the rest of the transaction
         assertThatThrownBy(() -> jdbc.update(
