@@ -246,8 +246,10 @@ class AuthorizationServiceTest {
 
         AuthorizationResponse response = service.authorize(request);
 
-        assertThat(response.status()).isEqualTo(AuthorizationStatus.ANNULEE);
+        assertThat(response.status()).isEqualTo(AuthorizationStatus.REFUSEE);   // as the contract asks (CFL-88)
+        assertThat(response.refusalCode()).isEqualTo(RefusalCode.BANQUE_INDISPONIBLE);
         assertThat(cardService.calls).hasValue(0);
+        assertThat(storedStatus(request)).isEqualTo("ANNULEE");     // the reversal is not forgotten
     }
 
     @Test

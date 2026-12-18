@@ -3,6 +3,7 @@ package com.cartati.issuer.authorization.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -307,7 +308,8 @@ public class AuthorizationService {
         }
 
         // rule 3: daily and monthly limits (UTC days)
-        LocalDate today = LocalDate.now(clock);
+        Instant now = clock.instant();   // one instant: the reversal finds the day of daily_spend from the DEBIT line
+        LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
         long spentToday = dailySpend.findById(new DailySpend.Key(card.cardId(), today))
                 .map(DailySpend::getAmountCents)
                 .orElse(0L);
@@ -326,7 +328,7 @@ public class AuthorizationService {
         // The money is RESERVED (hold), the balance moves at the capture (other ticket).
         // A duplicate that got this far fails on UNIQUE (operation_id, entry_type) and rolls back.
         account.get().reserve(payment);
-        ledger.save(LedgerEntry.debit(card.accountId(), request.transactionId(), payment, clock.instant()));
+        ledger.save(LedgerEntry.debit(card.accountId(), request.transactionId(), payment, now));
         dailySpend.addSpent(card.cardId(), today, amount);
         log.info("Montant réservé sur le compte : {} centimes", amount);
         return Decision.approved(card.accountId(), codeGenerator.next());
@@ -387,10 +389,10 @@ public class AuthorizationService {
 
     /** A known transactionId: the stored answer, or 409 if the business data differ. */
     private AuthorizationResponse replay(Authorization stored, AuthorizationRequest request) {
-        // a reversal arrived first: this late authorization is never accepted
-        if (stored.getStatus() == AuthorizationStatus.ANNULEE) {
-            log.info("Autorisation reçue après son annulation : réponse ANNULEE");
-            return AuthorizationResponse.of(stored, clock.instant());
+        // a reversal arrived first (CFL-88): this late authorization is refused. The stored row stays ANNULEE.
+        if (stored.isReversedBeforeAuthorization()) {
+            log.info("Autorisation reçue après son annulation : refus, rien n'est réservé");
+            return AuthorizationResponse.refusedAfterReversal(request.transactionId(), clock.instant());
         }
         if (!sameBusinessData(stored, request)) {
             log.warn("transactionId déjà utilisé avec d'autres données : 409");
