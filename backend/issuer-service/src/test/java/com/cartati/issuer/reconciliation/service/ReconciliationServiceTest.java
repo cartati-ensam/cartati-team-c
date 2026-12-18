@@ -1,0 +1,242 @@
+package com.cartati.issuer.reconciliation.service;
+
+import static com.cartati.issuer.reconciliation.support.ClearingFiles.Line.capture;
+import static com.cartati.issuer.reconciliation.support.ClearingFiles.Line.refund;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.testcontainers.containers.PostgreSQLContainer;
+import org.testcontainers.junit.jupiter.Container;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import com.cartati.issuer.reconciliation.client.ClearingFileClient;
+import com.cartati.issuer.reconciliation.exception.ClearingFileUnavailableException;
+import com.cartati.issuer.reconciliation.exception.InvalidClearingFileException;
+import com.cartati.issuer.reconciliation.messaging.ClearingFileReadyEvent;
+import com.cartati.issuer.reconciliation.service.ReconciliationService.Outcome;
+import com.cartati.issuer.reconciliation.support.ClearingFiles;
+
+/**
+ * The batch on a real PostgreSQL, with a fake download (CFL-116). Nothing is rolled back (the transactions of
+ * the batch are part of the test), so each test works on its own day.
+ */
+@SpringBootTest(properties = {
+        "eureka.client.enabled=false",
+        "management.tracing.enabled=false"
+})
+@Testcontainers
+class ReconciliationServiceTest {
+
+    @Container
+    @ServiceConnection
+    static PostgreSQLContainer<?> postgres = new PostgreSQLContainer<>("postgres:16-alpine");
+
+    private static final AtomicInteger DAYS = new AtomicInteger();
+
+    @MockBean ClearingFileClient client;
+    @Autowired ReconciliationService reconciliation;
+    @Autowired JdbcTemplate jdbc;
+
+    /** Two days apart: the "day before" of a test is never the day of another one. */
+    private final LocalDate day = LocalDate.of(2027, 1, 2).plusDays(2L * DAYS.getAndIncrement());
+    private final Instant noon = day.atTime(12, 0).toInstant(ZoneOffset.UTC);
+    private final UUID payment = UUID.randomUUID();
+    private UUID account;
+
+    @BeforeEach
+    void anAccount() {
+        account = jdbc.queryForObject("""
+                INSERT INTO accounts (account_type, balance_cents, owner_user_id, agent_id)
+                VALUES ('CHECKING', 100000, gen_random_uuid(), gen_random_uuid()) RETURNING id
+                """, UUID.class);
+    }
+
+    @Test
+    void the_same_operations_on_both_sides_match() {
+        UUID refundId = UUID.randomUUID();
+        ledger(payment, payment, "DEBIT", 15_000, noon);
+        ledger(payment, refundId, "REFUND", 4_000, noon);
+        ClearingFiles file = published(capture(payment, 15_000), refund(payment, refundId, 4_000));
+
+        assertThat(reconciliation.reconcile(file.event())).isEqualTo(Outcome.COMPLETED);
+
+        assertRun("COMPLETED", 2, 0);
+        assertThat(lines("clearing_records")).isEqualTo(2);
+        assertThat(lines("issuer_records")).isEqualTo(2);
+    }
+
+    @Test
+    void each_kind_of_difference_is_counted_once() {
+        UUID onlyIssuer = UUID.randomUUID();
+        UUID otherAmount = UUID.randomUUID();
+        ledger(payment, payment, "DEBIT", 15_000, noon);
+        ledger(onlyIssuer, onlyIssuer, "DEBIT", 1_000, noon);
+        ledger(otherAmount, otherAmount, "DEBIT", 2_000, noon);
+        ClearingFiles file = published(capture(payment, 15_000), capture(otherAmount, 2_500),
+                capture(UUID.randomUUID(), 3_000));   // unknown to the issuer
+
+        reconciliation.reconcile(file.event());
+
+        assertRun("COMPLETED", 1, 3);
+    }
+
+    @Test
+    void a_payment_authorized_before_midnight_and_captured_the_next_day_matches() {
+        ledger(payment, payment, "DEBIT", 15_000, day.atStartOfDay().toInstant(ZoneOffset.UTC).minusSeconds(60));
+
+        reconciliation.reconcile(published(capture(payment, 15_000)).event());
+
+        assertRun("COMPLETED", 1, 0);
+    }
+
+    @Test
+    void a_day_without_any_operation_is_completed() {
+        assertThat(reconciliation.reconcile(published().event())).isEqualTo(Outcome.COMPLETED);
+
+        assertRun("COMPLETED", 0, 0);
+    }
+
+    @Test
+    void the_same_file_announced_again_changes_nothing() {
+        ledger(payment, payment, "DEBIT", 15_000, noon);
+        ClearingFiles file = published(capture(payment, 15_000));
+        ClearingFileReadyEvent first = file.event();
+        ClearingFileReadyEvent second = file.event();   // same file, new eventId
+
+        assertThat(reconciliation.reconcile(first)).isEqualTo(Outcome.COMPLETED);
+        assertThat(reconciliation.reconcile(first)).isEqualTo(Outcome.ALREADY_RECONCILED);
+        assertThat(reconciliation.reconcile(second)).isEqualTo(Outcome.ALREADY_RECONCILED);
+
+        assertRun("COMPLETED", 1, 0);
+        assertThat(lines("clearing_records")).isEqualTo(1);
+        assertThat(processed(first)).isTrue();
+        assertThat(processed(second)).isTrue();
+        verify(client).download(file.path());   // once in all
+    }
+
+    @Test
+    void two_deliveries_at_the_same_time_reconcile_once() throws Exception {
+        ledger(payment, payment, "DEBIT", 15_000, noon);
+        ClearingFiles file = ClearingFiles.of(day, capture(payment, 15_000));
+        CyclicBarrier bothDownloaded = new CyclicBarrier(2);
+        when(client.download(file.path())).thenAnswer(call -> {
+            bothDownloaded.await(10, TimeUnit.SECONDS);   // both are past the first check
+            return file.content();
+        });
+
+        var one = CompletableFuture.supplyAsync(() -> reconciliation.reconcile(file.event()));
+        var two = CompletableFuture.supplyAsync(() -> reconciliation.reconcile(file.event()));
+
+        assertThat(List.of(one.get(20, TimeUnit.SECONDS), two.get(20, TimeUnit.SECONDS)))
+                .containsExactlyInAnyOrder(Outcome.COMPLETED, Outcome.ALREADY_RECONCILED);
+        assertRun("COMPLETED", 1, 0);
+        assertThat(lines("clearing_records")).isEqualTo(1);
+    }
+
+    @Test
+    void a_failed_day_can_be_run_again_with_the_same_event() {
+        ledger(payment, payment, "DEBIT", 15_000, noon);
+        ClearingFiles file = ClearingFiles.of(day, capture(payment, 15_000));
+        ClearingFileReadyEvent event = file.event();
+        when(client.download(file.path()))
+                .thenThrow(new ClearingFileUnavailableException("HTTP 503"))
+                .thenReturn(file.content());
+
+        assertThatThrownBy(() -> reconciliation.reconcile(event)).isInstanceOf(ClearingFileUnavailableException.class);
+        assertRun("FAILED", 0, 0);
+        assertThat(processed(event)).isFalse();   // not consumed: the retry must not be taken for a duplicate
+
+        assertThat(reconciliation.reconcile(event)).isEqualTo(Outcome.COMPLETED);
+        assertRun("COMPLETED", 1, 0);
+    }
+
+    @Test
+    void a_failure_in_the_middle_of_the_batch_leaves_no_line() {
+        // the ledger breaks a rule of issuer_records (transaction_id NOT NULL) after the clearing lines are stored
+        ledger(null, payment, "DEBIT", 15_000, noon);
+        ClearingFiles file = published(capture(payment, 15_000));
+
+        assertThatThrownBy(() -> reconciliation.reconcile(file.event())).isInstanceOf(RuntimeException.class);
+
+        assertRun("FAILED", 0, 0);
+        assertThat(lines("clearing_records")).isZero();
+        assertThat(lines("issuer_records")).isZero();
+    }
+
+    @Test
+    void a_changed_file_is_not_reconciled() {
+        ClearingFiles announced = ClearingFiles.of(day, capture(payment, 15_000));
+        when(client.download(announced.path())).thenReturn(ClearingFiles.of(day, capture(payment, 99_000)).content());
+
+        assertThatThrownBy(() -> reconciliation.reconcile(announced.event()))
+                .isInstanceOf(InvalidClearingFileException.class).hasMessageContaining("sha256");
+
+        assertRun("FAILED", 0, 0);
+    }
+
+    @Test
+    void an_event_whose_path_is_another_day_is_refused_without_any_download() {
+        ClearingFileReadyEvent good = ClearingFiles.of(day).event();
+        String otherPath = "/api/clearing/files/" + day.plusDays(1);
+        ClearingFileReadyEvent bad = new ClearingFileReadyEvent(good.eventId(), good.eventType(), good.schemaVersion(),
+                good.occurredAt(), good.fileId(), day, otherPath, 0, 0L, "MAD", good.sha256());
+
+        assertThatThrownBy(() -> reconciliation.reconcile(bad)).isInstanceOf(InvalidClearingFileException.class);
+
+        verify(client, never()).download(otherPath);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM recon_runs WHERE run_date = ?", Integer.class, day)).isZero();
+    }
+
+    // ── helpers ─────────────────────────────────────────────────────────────
+
+    /** The file of the day, ready to be downloaded. */
+    private ClearingFiles published(ClearingFiles.Line... lines) {
+        ClearingFiles file = ClearingFiles.of(day, lines);
+        when(client.download(file.path())).thenReturn(file.content());
+        return file;
+    }
+
+    private void ledger(UUID transactionId, UUID operationId, String type, long amountCents, Instant at) {
+        jdbc.update("""
+                INSERT INTO ledger_entries (account_id, transaction_id, operation_id, entry_type, amount_cents, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """, account, transactionId, operationId, type, amountCents, at.atOffset(ZoneOffset.UTC));
+    }
+
+    private void assertRun(String status, int matched, int mismatched) {
+        assertThat(jdbc.queryForMap("SELECT status, matched_count, mismatch_count FROM recon_runs WHERE run_date = ?", day))
+                .containsEntry("status", status)
+                .containsEntry("matched_count", matched)
+                .containsEntry("mismatch_count", mismatched);
+    }
+
+    private int lines(String table) {
+        return jdbc.queryForObject("SELECT count(*) FROM " + table
+                + " WHERE run_id = (SELECT id FROM recon_runs WHERE run_date = ?)", Integer.class, day);
+    }
+
+    private boolean processed(ClearingFileReadyEvent event) {
+        return jdbc.queryForObject("SELECT count(*) FROM processed_events WHERE event_id = ?",
+                Integer.class, event.eventId()) == 1;
+    }
+}
