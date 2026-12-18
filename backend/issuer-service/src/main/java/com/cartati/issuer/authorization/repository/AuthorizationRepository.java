@@ -27,4 +27,14 @@ public interface AuthorizationRepository extends JpaRepository<Authorization, UU
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Authorization a WHERE a.transactionId = :transactionId")
     Optional<Authorization> findByIdForUpdate(@Param("transactionId") UUID transactionId);
+
+    /**
+     * Until the end of THIS transaction, a wait for a locked row fails after this time instead of lasting
+     * for ever (CFL-89). Same as SET LOCAL lock_timeout: the connection goes back to the pool unchanged, so
+     * the reconciliation module and the reversals keep their normal waits.
+     *
+     * @param timeout with its unit, e.g. "500ms"
+     */
+    @Query(value = "SELECT set_config('lock_timeout', :timeout, true)", nativeQuery = true)
+    String limitLockWait(@Param("timeout") String timeout);
 }
