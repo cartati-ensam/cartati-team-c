@@ -13,7 +13,8 @@ import jakarta.persistence.Table;
  * Used by rule 3 (limits). There is no status and no expiry here on purpose:
  * they are asked LIVE to card-service for every payment, never read from this copy.
  *
- * CFL-74 only reads it. Writing it (the RabbitMQ consumer) is another task.
+ * Read by the decision (CFL-74); written only by the consumer of card.status.changed (CFL-157,
+ * CardSnapshotService), which keeps the newest sequence.
  */
 @Entity
 @Table(name = "card_snapshots")
