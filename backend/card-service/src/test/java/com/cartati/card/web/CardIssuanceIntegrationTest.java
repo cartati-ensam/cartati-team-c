@@ -58,9 +58,49 @@ class CardIssuanceIntegrationTest {
         UUID userId = UUID.randomUUID();
         JsonNode holder = createHolder(userId);
 
-        mvc.perform(get("/api/cardholders/{id}", holder.get("id").asText()))
+        assertThat(holder.get("firstName").asText()).isEqualTo("Amina");
+        mvc.perform(get("/api/cardholders/{id}", holder.get("id").asText()).header("X-User-Id", userId.toString()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.userId").value(userId.toString()));
+                .andExpect(jsonPath("$.userId").value(userId.toString()))
+                .andExpect(jsonPath("$.firstName").value("Amina"))
+                .andExpect(jsonPath("$.lastName").value("Alaoui"))
+                .andExpect(jsonPath("$.phoneNumber").value("0612345678"));
+    }
+
+    @Test
+    void name_and_phone_are_required_and_the_phone_has_10_digits() throws Exception {
+        mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("userId", UUID.randomUUID()))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                .andExpect(jsonPath("$.errors.firstName").exists())
+                .andExpect(jsonPath("$.errors.phoneNumber").exists());
+        mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("userId", UUID.randomUUID(), "firstName", "A",
+                                "lastName", "B", "phoneNumber", "06123"))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.phoneNumber").exists());
+    }
+
+    @Test
+    void only_the_holder_or_an_agent_reads_a_cardholder_and_its_cards() throws Exception {
+        UUID userId = UUID.randomUUID();
+        String holderId = createHolder(userId).get("id").asText();
+        String stranger = UUID.randomUUID().toString();
+
+        mvc.perform(get("/api/cardholders/{id}", holderId).header("X-User-Id", stranger))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(get("/api/cardholders/{id}/cards", holderId).header("X-User-Id", stranger))
+                .andExpect(status().isForbidden());
+        mvc.perform(get("/api/cardholders/{id}", holderId))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/cardholders/{id}/cards", holderId)
+                        .header("X-User-Id", stranger).header("X-User-Roles", "AGENT"))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/cardholders/{id}", holderId)
+                        .header("X-User-Id", stranger).header("X-User-Roles", "ADMIN"))
+                .andExpect(status().isOk());
     }
 
     @Test
@@ -69,14 +109,16 @@ class CardIssuanceIntegrationTest {
         createHolder(userId);
 
         mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("userId", userId))))
+                        .content(json.writeValueAsString(Map.of("userId", userId,
+                                "firstName", "Amina", "lastName", "Alaoui", "phoneNumber", "0612345678"))))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("CARDHOLDER_ALREADY_EXISTS"));
     }
 
     @Test
     void unknown_cardholder_gives_404() throws Exception {
-        mvc.perform(get("/api/cardholders/{id}", UUID.randomUUID()))
+        mvc.perform(get("/api/cardholders/{id}", UUID.randomUUID())
+                        .header("X-User-Id", UUID.randomUUID().toString()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("CARDHOLDER_NOT_FOUND"));
     }
@@ -90,7 +132,8 @@ class CardIssuanceIntegrationTest {
 
     @Test
     void issue_a_card(CapturedOutput output) throws Exception {
-        UUID holderId = UUID.fromString(createHolder(UUID.randomUUID()).get("id").asText());
+        UUID userId = UUID.randomUUID();
+        UUID holderId = UUID.fromString(createHolder(userId).get("id").asText());
         UUID accountId = UUID.randomUUID();
 
         String body = mvc.perform(post("/api/cards").contentType(MediaType.APPLICATION_JSON)
@@ -128,12 +171,12 @@ class CardIssuanceIntegrationTest {
         assertThat(output.getAll()).doesNotContain(pan).contains(card.get("maskedPan").asText());
 
         // reading the card back: masked only, never the number or the CVV
-        mvc.perform(get("/api/cards/{id}", card.get("id").asText()))
+        mvc.perform(get("/api/cards/{id}", card.get("id").asText()).header("X-User-Id", userId.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.maskedPan").value(card.get("maskedPan").asText()))
                 .andExpect(jsonPath("$.pan").doesNotExist())
                 .andExpect(jsonPath("$.cvv").doesNotExist());
-        mvc.perform(get("/api/cardholders/{id}/cards", holderId))
+        mvc.perform(get("/api/cardholders/{id}/cards", holderId).header("X-User-Id", userId.toString()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].pan").doesNotExist());
@@ -150,14 +193,15 @@ class CardIssuanceIntegrationTest {
 
     @Test
     void unknown_card_gives_404() throws Exception {
-        mvc.perform(get("/api/cards/{id}", UUID.randomUUID()))
+        mvc.perform(get("/api/cards/{id}", UUID.randomUUID()).header("X-User-Id", UUID.randomUUID().toString()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("CARD_NOT_FOUND"));
     }
 
     private JsonNode createHolder(UUID userId) throws Exception {
         String body = mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("userId", userId))))
+                        .content(json.writeValueAsString(Map.of("userId", userId,
+                                "firstName", "Amina", "lastName", "Alaoui", "phoneNumber", "0612345678"))))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         return json.readTree(body);

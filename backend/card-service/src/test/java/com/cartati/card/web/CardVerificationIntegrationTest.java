@@ -63,7 +63,8 @@ class CardVerificationIntegrationTest {
     @BeforeEach
     void issueACard() throws Exception {
         String holder = mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("userId", UUID.randomUUID()))))
+                        .content(json.writeValueAsString(Map.of("userId", UUID.randomUUID(),
+                                "firstName", "Amina", "lastName", "Alaoui", "phoneNumber", "0612345678"))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         accountId = UUID.randomUUID().toString();
         String issued = mvc.perform(post("/api/cards").contentType(MediaType.APPLICATION_JSON)

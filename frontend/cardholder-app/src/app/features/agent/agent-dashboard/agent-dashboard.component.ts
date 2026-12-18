@@ -8,7 +8,7 @@ import { errorMessage } from '../../../data/missing-endpoint';
 import { BoTopbarComponent } from '../../../shared/ui/bo-topbar/bo-topbar.component';
 import { holderStatus } from '../holder-status';
 
-/** G-01 · Tableau de bord agent — /agent. Live client search, KPIs, recent clients. card-service: CRD-07. */
+/** G-01 · Tableau de bord agent — /agent. Live client search, KPIs, recent clients. card-service: GET /api/cardholders + /stats (CFL-155). */
 @Component({
   selector: 'app-agent-dashboard',
   standalone: true,

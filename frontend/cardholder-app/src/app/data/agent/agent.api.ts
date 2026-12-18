@@ -1,6 +1,6 @@
-import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, forkJoin, map, switchMap } from 'rxjs';
+import { HttpClient, HttpParams } from '@angular/common/http';
+import { Observable, catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { UserProfile } from '../../core/models/auth.model';
 import { Account, Card, CardLimits, Cardholder, ProductType } from '../../core/models/bank.model';
@@ -83,35 +83,90 @@ export abstract class AgentApi {
 
 interface CreatedUserResponse { user: UserProfile; temporaryPassword: string }
 
+/** card-service (CFL-155) GET /api/cardholders: one row. Names and phone are null for holders created before CFL-155. */
+interface CardholderRowResponse {
+  id: string;
+  userId: string;
+  firstName: string | null;
+  lastName: string | null;
+  phoneNumber: string | null;
+  cardsCount: number;
+  maskedPans: string[];
+  latestCardAt: string | null;
+  createdAt: string;
+}
+
+/** card-service PageResponse: `page` is the page number (Page<T> calls it `number`). */
+interface PageResponse<T> { content: T[]; page: number; size: number; totalElements: number; totalPages: number }
+
+interface CardholderResponse { id: string; userId: string; firstName: string | null; lastName: string | null;
+  phoneNumber: string | null; createdAt: string }
+
 @Injectable()
 export class HttpAgentApi extends AgentApi {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.gatewayBaseUrl}/api`;
 
+  /** Exists (CFL-155): GET /api/cardholders/stats, AGENT or ADMIN. "This month" is the UTC month. */
   stats(): Observable<AgentStats> {
-    // TODO(MISSING-ENDPOINT: CRD-07) dashboard counters.
-    return missingEndpoint('CRD-07', 'GET /api/cardholders/stats');
+    return this.http.get<AgentStats>(`${this.base}/cardholders/stats`);
   }
 
+  /** Exists (CFL-155): the first page of GET /api/cardholders, newest first. */
   recentClients(): Observable<ClientRow[]> {
-    // TODO(MISSING-ENDPOINT: CRD-07)
-    return missingEndpoint('CRD-07', 'GET /api/cardholders?sort=createdAt,desc&size=5');
-  }
-
-  search(query: string, status: ClientStatusFilter, page: number, size: number): Observable<Page<ClientRow>> {
-    // TODO(MISSING-ENDPOINT: CRD-07) search by name, phone or last 4 digits.
-    return missingEndpoint('CRD-07', `GET /api/cardholders?q=${encodeURIComponent(query)}&status=${status}&page=${page}&size=${size}`);
+    return this.search('', 'ALL', 0, 5).pipe(map((p) => p.content));
   }
 
   /**
-   * Exists: POST /api/users (role CLIENT, returns the temporary password once), then POST /api/cardholders.
+   * Exists (CFL-155): GET /api/cardholders?q=&page=&size=, AGENT or ADMIN. q matches a name (both orders),
+   * part of a phone or the last 4 digits of a card. The status (ACTIVE / BLOCKED) belongs to user-service:
+   * it is read per row from GET /api/users/{userId}, and the status filter only applies to the current page.
+   * TODO(MISSING-ENDPOINT: USR-04) a server-side status filter, so that totals count only the chosen status.
+   */
+  search(query: string, status: ClientStatusFilter, page: number, size: number): Observable<Page<ClientRow>> {
+    const params = new HttpParams().set('q', query.trim()).set('page', page).set('size', size);
+    return this.http.get<PageResponse<CardholderRowResponse>>(`${this.base}/cardholders`, { params }).pipe(
+      switchMap((p) => (p.content.length ? forkJoin(p.content.map((r) => this.toClientRow(r))) : of([] as ClientRow[])).pipe(
+        map((rows) => ({
+          content: status === 'ALL' ? rows : rows.filter((r) => r.holder.status === status),
+          totalElements: p.totalElements,
+          totalPages: Math.max(1, p.totalPages),
+          number: p.page,
+          size: p.size
+        }))
+      ))
+    );
+  }
+
+  /** The user-service account gives the status chip, and the names when card-service has none (old holders). */
+  private toClientRow(r: CardholderRowResponse): Observable<ClientRow> {
+    return this.http.get<UserProfile>(`${this.base}/users/${r.userId}`).pipe(
+      catchError(() => of(undefined)),
+      map((user) => {
+        const holder = { id: r.id, userId: r.userId, createdAt: r.createdAt,
+          firstName: r.firstName ?? user?.firstName ?? '', lastName: r.lastName ?? user?.lastName ?? '',
+          phoneNumber: r.phoneNumber ?? user?.phoneNumber ?? '',
+          // unknown when user-service could not be read: shown as active, the client file reloads it
+          status: user?.status ?? 'ACTIVE' } as Cardholder;
+        const last = r.latestCardAt && r.latestCardAt > r.createdAt
+          ? { at: r.latestCardAt, text: 'Carte émise' } : { at: r.createdAt, text: 'Création' };
+        // TODO(MISSING-ENDPOINT: ISS-02) the balance of the holder's accounts: 0 until issuer-service exposes it.
+        return { holder, cardCount: r.cardsCount, balanceMinor: 0, lastAction: `${last.text} · ${relativeDate(last.at).toLowerCase()}` };
+      })
+    );
+  }
+
+  /**
+   * Exists: POST /api/users (role CLIENT, returns the temporary password once), then POST /api/cardholders
+   * with the same name and phone (card-service keeps a copy for the search, CFL-155).
    * The first account (ISS-01) and the initial deposit (ISS-04) are still missing.
    */
   createClient(request: NewClientRequest): Observable<NewClientResult> {
     const body = { phoneNumber: request.phoneNumber, firstName: request.firstName, lastName: request.lastName,
       email: request.email || null, nationalId: request.nationalId, role: 'CLIENT' };
     return this.http.post<CreatedUserResponse>(`${this.base}/users`, body).pipe(
-      switchMap((created) => this.http.post<{ id: string; userId: string; createdAt: string }>(`${this.base}/cardholders`, { userId: created.user.id }).pipe(
+      switchMap((created) => this.http.post<CardholderResponse>(`${this.base}/cardholders`, { userId: created.user.id,
+        firstName: created.user.firstName, lastName: created.user.lastName, phoneNumber: created.user.phoneNumber }).pipe(
         map((h) => ({
           user: created.user,
           temporaryPassword: created.temporaryPassword,

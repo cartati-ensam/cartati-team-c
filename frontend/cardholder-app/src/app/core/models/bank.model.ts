@@ -34,7 +34,7 @@ export interface Card {
   walletToken?: string;
 }
 
-/** card-service: GET/PUT /api/cards/{id}/limits (+ bounds and usage: CRD-05, ISS-05). */
+/** card-service: GET/PUT /api/cards/{id}/limits (+ bounds since CFL-155; usage: ISS-05). */
 export interface CardLimits {
   dailyLimitMinor: number;
   monthlyLimitMinor: number;

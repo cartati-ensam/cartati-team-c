@@ -30,8 +30,8 @@ import com.cartati.card.repository.CardStatusHistoryRepository;
  * <p>Effect on payments: immediate for the status, because issuer-service asks card-service live for every
  * payment (CFL-73). The limits reach issuer-service through the event.
  *
- * <p>Who may do it: not checked yet. The check that the card belongs to the caller (X-User-Id from the
- * gateway's JWT) is a separate ticket. Until then the actor is SYSTEM.
+ * <p>Who may do it (CFL-155): the card's holder, or an AGENT or ADMIN (see {@link AccessPolicy}). The history
+ * records the caller's user id as the actor.
  */
 @Service
 public class CardControlService {
@@ -43,15 +43,19 @@ public class CardControlService {
     private final CardStatusHistoryRepository history;
     private final LimitsProperties limitsProperties;
     private final CardEventPublisher events;
+    private final AccessPolicy access;
     private final Clock clock;
 
+    @SuppressWarnings("java:S107")
     public CardControlService(CardRepository cards, CardLimitsRepository limits, CardStatusHistoryRepository history,
-                              LimitsProperties limitsProperties, CardEventPublisher events, Clock clock) {
+                              LimitsProperties limitsProperties, CardEventPublisher events, AccessPolicy access,
+                              Clock clock) {
         this.cards = cards;
         this.limits = limits;
         this.history = history;
         this.limitsProperties = limitsProperties;
         this.events = events;
+        this.access = access;
         this.clock = clock;
     }
 
@@ -59,10 +63,12 @@ public class CardControlService {
      * Moves the card to {@code target} (ACTIVE to unblock, BLOCKED, OPPOSED).
      * Same status again: nothing changes and no event is sent (a double click is harmless).
      * A forbidden move (e.g. anything after OPPOSED): 409 CARD_STATUS_CHANGE_FORBIDDEN.
+     * Not the caller's card: 403, nothing changes (the version increment of the lock is rolled back).
      */
     @Transactional
-    public Card changeStatus(UUID cardId, CardStatus target, String reason) {
+    public Card changeStatus(UUID cardId, CardStatus target, String reason, CallerIdentity caller) {
         Card card = cards.findForChangeById(cardId).orElseThrow(() -> new CardNotFoundException(cardId));
+        access.checkCard(card, caller);
         CardStatus from = card.getStatus();
         if (from == target) {
             return card;
@@ -72,7 +78,7 @@ public class CardControlService {
         }
         card.moveTo(target);
         cards.flush();   // the new version is now on the card: it becomes the event's sequence
-        history.save(new CardStatusHistory(card.getId(), from, target, CardService.SYSTEM_ACTOR, clock.instant()));
+        history.save(new CardStatusHistory(card.getId(), from, target, caller.userId().toString(), clock.instant()));
         events.cardStatusChanged(card, currentLimits(cardId), reason);
         log.info("Statut de carte changé id={} pan={} {} -> {}", card.getId(), card.getPanMasked(), from, target);
         return card;
@@ -80,26 +86,31 @@ public class CardControlService {
 
     /** The card's limits; the default ones for a card issued before limits existed. */
     @Transactional(readOnly = true)
-    public CardLimits getLimits(UUID cardId) {
-        if (!cards.existsById(cardId)) {
-            throw new CardNotFoundException(cardId);
-        }
+    public CardLimits getLimits(UUID cardId, CallerIdentity caller) {
+        Card card = cards.findById(cardId).orElseThrow(() -> new CardNotFoundException(cardId));
+        access.checkCard(card, caller);
         return currentLimits(cardId);
     }
 
-    /** New limits in cents: daily ≤ monthly, each ≤ the configured ceiling. Sends card.status.changed. */
+    /**
+     * New limits in cents: each within its configured bounds (min and max included), daily ≤ monthly.
+     * Sends card.status.changed. The access check comes first, so a stranger learns nothing from a 400.
+     */
     @Transactional
-    public CardLimits changeLimits(UUID cardId, long dailyMinor, long monthlyMinor) {
-        if (dailyMinor > limitsProperties.maxDailyMinor()) {
-            throw InvalidLimitsException.tooHigh("journalier", limitsProperties.maxDailyMinor());
+    public CardLimits changeLimits(UUID cardId, long dailyMinor, long monthlyMinor, CallerIdentity caller) {
+        Card card = cards.findForChangeById(cardId).orElseThrow(() -> new CardNotFoundException(cardId));
+        access.checkCard(card, caller);
+        if (dailyMinor < limitsProperties.minDailyMinor() || dailyMinor > limitsProperties.maxDailyMinor()) {
+            throw InvalidLimitsException.outOfBounds("journalier",
+                    limitsProperties.minDailyMinor(), limitsProperties.maxDailyMinor());
         }
-        if (monthlyMinor > limitsProperties.maxMonthlyMinor()) {
-            throw InvalidLimitsException.tooHigh("mensuel", limitsProperties.maxMonthlyMinor());
+        if (monthlyMinor < limitsProperties.minMonthlyMinor() || monthlyMinor > limitsProperties.maxMonthlyMinor()) {
+            throw InvalidLimitsException.outOfBounds("mensuel",
+                    limitsProperties.minMonthlyMinor(), limitsProperties.maxMonthlyMinor());
         }
         if (dailyMinor > monthlyMinor) {
             throw InvalidLimitsException.dailyAboveMonthly();
         }
-        Card card = cards.findForChangeById(cardId).orElseThrow(() -> new CardNotFoundException(cardId));
         CardLimits cardLimits = currentLimits(cardId);
         cardLimits.change(dailyMinor, monthlyMinor);
         limits.save(cardLimits);

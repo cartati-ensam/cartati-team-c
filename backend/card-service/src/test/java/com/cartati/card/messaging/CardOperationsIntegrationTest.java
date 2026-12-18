@@ -215,6 +215,13 @@ class CardOperationsIntegrationTest {
     }
 
     @Test
+    void an_agent_reads_any_history() throws Exception {
+        mvc.perform(get("/api/cardholders/{id}/operations", holderId)
+                        .header("X-User-Id", UUID.randomUUID().toString()).header("X-User-Roles", "AGENT"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
     void bad_paging_or_month_is_a_validation_error() throws Exception {
         mvc.perform(get("/api/cardholders/{id}/operations", holderId).header("X-User-Id", userId)
                         .param("size", "500"))
@@ -324,7 +331,8 @@ class CardOperationsIntegrationTest {
 
     private String createHolder(String user) throws Exception {
         String holder = mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("userId", user))))
+                        .content(json.writeValueAsString(Map.of("userId", user,
+                                "firstName", "Amina", "lastName", "Alaoui", "phoneNumber", "0612345678"))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         return json.readTree(holder).get("id").asText();
     }

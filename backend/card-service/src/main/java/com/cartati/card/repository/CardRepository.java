@@ -1,5 +1,7 @@
 package com.cartati.card.repository;
 
+import java.time.Instant;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,6 +14,7 @@ import org.springframework.data.repository.query.Param;
 import jakarta.persistence.LockModeType;
 
 import com.cartati.card.domain.Card;
+import com.cartati.card.domain.CardStatus;
 
 public interface CardRepository extends JpaRepository<Card, UUID> {
 
@@ -31,4 +34,11 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
     Optional<Card> findByPanHash(String panHash);
 
     List<Card> findByHolderIdOrderByCreatedAtDesc(UUID holderId);
+
+    /** The cards of one page of the agent's search, in one query. */
+    List<Card> findByHolderIdInOrderByCreatedAtDesc(Collection<UUID> holderIds);
+
+    long countByCreatedAtGreaterThanEqual(Instant from);
+
+    long countByStatus(CardStatus status);
 }

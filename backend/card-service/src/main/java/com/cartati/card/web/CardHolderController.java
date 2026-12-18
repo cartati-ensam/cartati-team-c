@@ -17,6 +17,8 @@ import org.springframework.web.bind.annotation.RestController;
 import com.cartati.card.domain.CardHolder;
 import com.cartati.card.domain.OperationType;
 import com.cartati.card.dto.CardHolderResponse;
+import com.cartati.card.dto.CardHolderRow;
+import com.cartati.card.dto.CardHolderStats;
 import com.cartati.card.dto.CardResponse;
 import com.cartati.card.dto.CreateCardHolderRequest;
 import com.cartati.card.dto.OperationResponse;
@@ -41,9 +43,13 @@ public class CardHolderController {
         this.operations = operations;
     }
 
+    /**
+     * Called by the agent screen after POST /api/users. Reserved to AGENT and ADMIN by the gateway (CFL-59).
+     * 409 if the user is already a cardholder.
+     */
     @PostMapping
     public ResponseEntity<CardHolderResponse> create(@Valid @RequestBody CreateCardHolderRequest request) {
-        CardHolder holder = holders.create(request.userId());
+        CardHolder holder = holders.create(request);
         return ResponseEntity.created(URI.create("/api/cardholders/" + holder.getId()))
                 .body(CardHolderResponse.from(holder));
     }
@@ -58,20 +64,48 @@ public class CardHolderController {
         return CardHolderResponse.from(holders.forUser(Caller.userId(userId)));
     }
 
-    @GetMapping("/{id}")
-    public CardHolderResponse get(@PathVariable UUID id) {
-        return CardHolderResponse.from(holders.get(id));
+    /**
+     * CRD-07 (CFL-155): the agent's client list, newest first, AGENT or ADMIN only (403 otherwise).
+     *
+     * @param q a name ("first last" or "last first"), part of a phone number, or the last 4 digits of a card;
+     *          empty or missing: every cardholder
+     */
+    @GetMapping
+    public PageResponse<CardHolderRow> search(
+            @RequestParam(required = false) String q,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        return holders.search(q, page, size, Caller.from(userId, roles));
     }
 
-    /** The holder's cards, masked. */
+    /** CRD-07 (CFL-155): the agent's dashboard counters, AGENT or ADMIN only. Literal path: wins over "/{id}". */
+    @GetMapping("/stats")
+    public CardHolderStats stats(@RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        return holders.stats(Caller.from(userId, roles));
+    }
+
+    /** One cardholder: themself, or an AGENT or ADMIN (403 otherwise). */
+    @GetMapping("/{id}")
+    public CardHolderResponse get(@PathVariable UUID id,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        return CardHolderResponse.from(holders.get(id, Caller.from(userId, roles)));
+    }
+
+    /** The holder's cards, masked, newest first: themself, or an AGENT or ADMIN (403 otherwise). */
     @GetMapping("/{id}/cards")
-    public List<CardResponse> cards(@PathVariable UUID id) {
-        return cards.listForHolder(id).stream().map(CardResponse::from).toList();
+    public List<CardResponse> cards(@PathVariable UUID id,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        return cards.listForHolder(id, Caller.from(userId, roles)).stream().map(CardResponse::from).toList();
     }
 
     /**
-     * The holder's card history, newest first (CFL-77). Only the holder may read it: X-User-Id must be their
-     * user_id (401 without it, 403 for someone else).
+     * The holder's card history, newest first (CFL-77). The holder, or an AGENT or ADMIN (CFL-155):
+     * 401 without X-User-Id, 403 for anyone else.
      *
      * @param cardId only this card; type AUTHORIZATION, REVERSAL, REFUND or TOPUP; month YYYY-MM (UTC)
      */
@@ -83,7 +117,8 @@ public class CardHolderController {
             @RequestParam(required = false) String month,
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
-            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId) {
-        return operations.history(id, Caller.userId(userId), cardId, type, month, page, size);
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        return operations.history(id, Caller.from(userId, roles), cardId, type, month, page, size);
     }
 }

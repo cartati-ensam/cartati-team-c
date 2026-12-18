@@ -20,9 +20,7 @@ All amounts are integer minor units (`amountMinor`, MAD cents). All errors are R
 |---|---|---|---|---|---|
 | CRD-03 | `POST /api/cards/virtual` | C | card-service | P6 Soufiane | C-08, C-09 |
 | CRD-04 | `POST /api/cards` with `productType` + limits, no PAN/CVV for an agent | C | card-service | P6 Soufiane | G-03, G-05 |
-| CRD-05 | limit bounds in `GET /api/cards/{cardId}/limits` | C | card-service | P6 Soufiane | C-04 |
 | CRD-06 | `POST` / `DELETE /api/cards/{cardId}/wallet` | C | card-service | P6 Soufiane | C-03, C-11 |
-| CRD-07 | `GET /api/cardholders?q=&status=&page=&size=` + `GET /api/cardholders/stats` | C | card-service | P6 Soufiane | G-01, G-02 |
 | ISS-01 | `POST /api/issuer/accounts` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
 | ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
 | ISS-03 | `POST /api/issuer/prepaid/{cardId}/topup` | C | issuer-service · authorization | P5 Btissam | C-10 |
@@ -39,9 +37,11 @@ Endpoints already wired (they exist today):
 - `POST /api/auth/login`, `POST /api/auth/change-password`, `GET /api/users/me` (user-service)
 - `GET /api/users?page&size`, `GET /api/users/{id}`, `POST /api/users`, `PATCH /api/users/{id}/block` (user-service, ADMIN only for block)
 - `GET /api/cardholders/me` (card-service, CFL-76: the cardholder of `X-User-Id`; name and phone come from `GET /api/users/me`)
-- `POST /api/cardholders`, `GET /api/cardholders/{holderId}`, `GET /api/cardholders/{holderId}/cards` (card-service)
+- `POST /api/cardholders` (with `firstName`, `lastName`, `phoneNumber` since CFL-155), `GET /api/cardholders/{holderId}`, `GET /api/cardholders/{holderId}/cards` (card-service)
+- card-service access (CFL-155): a CLIENT reaches only their own cardholder, cards, limits and history; AGENT and ADMIN reach all of them. The roles come from the `X-User-Roles` header that the gateway must set from the JWT (requested from P7 Mouad); without it, everyone is treated as a CLIENT.
 - `GET /api/cards/{cardId}`, `POST /api/cards/{cardId}/block`, `POST /api/cards/{cardId}/unblock`, `POST /api/cards/{cardId}/oppose` (card-service)
-- `GET /api/cards/{cardId}/limits`, `PUT /api/cards/{cardId}/limits` (card-service)
+- `GET /api/cards/{cardId}/limits` (with `bounds` since CFL-155), `PUT /api/cards/{cardId}/limits` (card-service; outside the bounds: `400 VALIDATION_ERROR`)
+- `GET /api/cardholders?q=&page=&size=` and `GET /api/cardholders/stats` (card-service, CFL-155: agent search and counters, AGENT or ADMIN; the status filter is applied on the page until USR-04)
 - `GET /api/cardholders/{holderId}/operations`, `GET /api/operations/{operationId}?type=` (card-service, CFL-77: history fed by `card.operation.recorded`, owner only)
 - `POST /api/cards` (card-service, today only `{holderId, accountId}`: see CRD-04)
 
@@ -82,21 +82,9 @@ Endpoints already wired (they exist today):
   { "id": "…", "productType": "CLASSIC", "maskedPan": "497010******1234", "expiry": "2029-12", "status": "ACTIVE" }
   ```
   Errors:
-  - `422 VALIDATION_ERROR`: limits outside the bounds (see CRD-05)
+  - `422 VALIDATION_ERROR`: limits outside the bounds of `GET /api/cards/{cardId}/limits` (`400 VALIDATION_ERROR`, CFL-155)
   - `404 NOT_FOUND`: unknown holder or account
 - **Notes:** **Security:** today `POST /api/cards` returns the full PAN and the CVV to the agent. An agent must never see them. Return the masked PAN only (the CVV is sent to the client by another channel, or not at all in this project).
-
-### CRD-05 — limit bounds in GET /api/cards/{cardId}/limits
-
-- **Screens:** C-04 (limits sliders)
-- **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** The sliders need the minimum and maximum allowed. They are in card-service `application.yml` (max 50 000 MAD/day and 200 000 MAD/month) but not in the response.
-- **Request:** unchanged.
-- **Response:** add to `CardLimitsResponse`:
-  ```json
-  { "dailyLimitMinor": 500000, "monthlyLimitMinor": 2000000, "bounds": { "dailyMinMinor": 10000, "dailyMaxMinor": 5000000, "monthlyMinMinor": 10000, "monthlyMaxMinor": 20000000 } }
-  ```
-- **Notes:** Today the app uses these values hard-coded (`DEFAULT_BOUNDS`). The backend has no minimum; the app uses 100 MAD. `PUT` must still reject values outside the bounds with `422 VALIDATION_ERROR`.
 
 ### CRD-06 — POST / DELETE /api/cards/{cardId}/wallet
 
@@ -109,17 +97,6 @@ Endpoints already wired (they exist today):
   - `409 INVALID_STATUS_TRANSITION`: card not active
   - `403 FORBIDDEN`: not the logged-in holder
 - **Notes:** Idempotent: adding a card already in the wallet returns the same 200. Removing it also invalidates its QR tokens (TOK-01).
-
-### CRD-07 — GET /api/cardholders (search, recent) + GET /api/cardholders/stats
-
-- **Screens:** G-01 (agent dashboard: counters, recent clients, live search), G-02 (client list)
-- **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** The agent searches a client by name, phone or last 4 digits of a card.
-- **Request:** `GET /api/cardholders?q=&status=ACTIVE|BLOCKED&page=0&size=20&sort=createdAt,desc`. `GET /api/cardholders/stats`.
-- **Response:**
-  - list: `200 Page<CardholderRow>`, each row with `id, firstName, lastName, phone, status, cardsCount, maskedPans[], lastAction, createdAt`
-  - stats: `200 { "clients": 128, "createdThisMonth": 14, "cardsIssuedThisMonth": 21, "opposedCards": 3 }`
-- **Notes:** AGENT and ADMIN only. Search on the last 4 digits uses the stored masked PAN, never the full PAN.
 
 ### ISS-01 — POST /api/issuer/accounts
 
@@ -209,7 +186,7 @@ Endpoints already wired (they exist today):
 - **Purpose:** Show how much of the daily and monthly limit is used. The issuer already computes it to decide an authorization.
 - **Request:** `GET /api/issuer/cards/{cardId}/usage`
 - **Response:** `200 { "spentTodayMinor": 45000, "spentThisMonthMinor": 380000 }`
-- **Notes:** Could also be merged into the CRD-05 response, but card-service would then call issuer-service. A separate issuer endpoint is simpler.
+- **Notes:** Could also be merged into the `GET /api/cards/{cardId}/limits` response, but card-service would then call issuer-service. A separate issuer endpoint is simpler.
 
 ### ISS-06 — GET /api/issuer/otp/pending
 

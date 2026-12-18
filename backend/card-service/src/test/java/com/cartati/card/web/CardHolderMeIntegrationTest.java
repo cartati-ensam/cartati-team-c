@@ -42,7 +42,8 @@ class CardHolderMeIntegrationTest {
     void the_logged_in_user_gets_their_own_cardholder() throws Exception {
         String userId = UUID.randomUUID().toString();
         String created = mvc.perform(post("/api/cardholders").contentType(MediaType.APPLICATION_JSON)
-                        .content(json.writeValueAsString(Map.of("userId", userId))))
+                        .content(json.writeValueAsString(Map.of("userId", userId,
+                                "firstName", "Amina", "lastName", "Alaoui", "phoneNumber", "0612345678"))))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String holderId = json.readTree(created).get("id").asText();
 
