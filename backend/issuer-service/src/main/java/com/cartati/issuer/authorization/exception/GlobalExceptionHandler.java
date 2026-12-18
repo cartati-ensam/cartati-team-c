@@ -56,6 +56,39 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem;
     }
 
+    /** 401: no X-User-Id (accounts API, CFL-75). */
+    @ExceptionHandler(UnauthenticatedException.class)
+    public ProblemDetail handleUnauthenticated(UnauthenticatedException ex) {
+        return problem(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED", "Non authentifié",
+                "En-tête X-User-Id absent : passez par la gateway");
+    }
+
+    /** 403: the account is not the caller's. */
+    @ExceptionHandler(AccountAccessDeniedException.class)
+    public ProblemDetail handleAccessDenied(AccountAccessDeniedException ex) {
+        return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Accès refusé", "Ce compte n'appartient pas à l'utilisateur");
+    }
+
+    /** 404: unknown account. */
+    @ExceptionHandler(AccountNotFoundException.class)
+    public ProblemDetail handleAccountNotFound(AccountNotFoundException ex) {
+        return problem(HttpStatus.NOT_FOUND, "NOT_FOUND", "Compte inconnu", "Aucun compte avec cet identifiant");
+    }
+
+    /** 409: same Idempotency-Key, other owner, type or currency. */
+    @ExceptionHandler(AccountConflictException.class)
+    public ProblemDetail handleAccountConflict(AccountConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Identifiant déjà utilisé avec d'autres données",
+                "Idempotency-Key déjà utilisée avec d'autres données (porteur, type ou devise)");
+    }
+
+    /** 400: a required header is missing or wrong. Names the header, never its value. */
+    @ExceptionHandler(InvalidHeaderException.class)
+    public ProblemDetail handleInvalidHeader(InvalidHeaderException ex) {
+        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Requête invalide",
+                "En-tête absent ou invalide : " + ex.getHeader());
+    }
+
     /** 500: anything unexpected. Only the exception type is logged, never its message. */
     @ExceptionHandler(Exception.class)
     public ProblemDetail handleUnexpected(Exception ex) {

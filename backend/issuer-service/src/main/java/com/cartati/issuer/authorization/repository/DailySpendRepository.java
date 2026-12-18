@@ -4,6 +4,7 @@ import java.time.LocalDate;
 import java.util.UUID;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -22,4 +23,18 @@ public interface DailySpendRepository extends JpaRepository<DailySpend, DailySpe
             WHERE d.cardId = :cardId AND d.spendDate BETWEEN :from AND :to
             """)
     long sumBetween(@Param("cardId") UUID cardId, @Param("from") LocalDate from, @Param("to") LocalDate to);
+
+    /**
+     * Adds an approved amount to what the card spent that day (CFL-75): creates the row of the day,
+     * or adds to it. One SQL statement, so two payments of the same card never lose an amount.
+     * Called in the transaction of the reservation, under the account lock. The persistence context is
+     * NOT cleared: the locked account and the authorization being decided stay managed.
+     */
+    @Modifying
+    @Query(value = """
+            INSERT INTO daily_spend (card_id, spend_date, amount_cents) VALUES (:cardId, :day, :amount)
+            ON CONFLICT (card_id, spend_date)
+            DO UPDATE SET amount_cents = daily_spend.amount_cents + EXCLUDED.amount_cents
+            """, nativeQuery = true)
+    void addSpent(@Param("cardId") UUID cardId, @Param("day") LocalDate day, @Param("amount") long amountCents);
 }

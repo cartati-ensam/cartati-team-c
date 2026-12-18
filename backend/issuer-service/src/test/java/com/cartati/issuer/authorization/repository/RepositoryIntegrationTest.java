@@ -22,6 +22,7 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.cartati.common.money.Money;
 import com.cartati.issuer.authorization.domain.Account;
 import com.cartati.issuer.authorization.domain.DailySpend;
 import com.cartati.issuer.authorization.domain.OtpChallenge;
@@ -71,7 +72,7 @@ class RepositoryIntegrationTest {
 
         // payment 2 asks for the same account at the same time
         CompletableFuture<Long> second = CompletableFuture.supplyAsync(() -> tx.execute(status ->
-                accounts.findByIdForUpdate(accountId).orElseThrow().getBalanceCents()));
+                accounts.findByIdForUpdate(accountId).orElseThrow().balance().amountMinor()));
 
         // it must WAIT: it cannot read the balance while payment 1 holds the lock
         Thread.sleep(500);
@@ -89,9 +90,9 @@ class RepositoryIntegrationTest {
 
         Account account = tx.execute(status -> accounts.findByIdForUpdate(accountId).orElseThrow());
 
-        assertThat(account.getBalanceCents()).isEqualTo(25_000L);
-        assertThat(account.canPay(25_000L)).isTrue();
-        assertThat(account.canPay(25_001L)).isFalse();
+        assertThat(account.balance()).isEqualTo(Money.mad(25_000L));
+        assertThat(account.canPay(Money.mad(25_000L))).isTrue();
+        assertThat(account.canPay(Money.mad(25_001L))).isFalse();
     }
 
     @Test
@@ -195,7 +196,7 @@ class RepositoryIntegrationTest {
 
     private UUID insertAccount(long balanceCents) {
         return jdbc.queryForObject(
-                "INSERT INTO accounts (account_type, balance_cents) VALUES ('CHECKING', ?) RETURNING id",
+                "INSERT INTO accounts (account_type, balance_cents, owner_user_id, agent_id) VALUES ('CHECKING', ?, gen_random_uuid(), gen_random_uuid()) RETURNING id",
                 UUID.class, balanceCents);
     }
 

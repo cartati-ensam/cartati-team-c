@@ -23,6 +23,8 @@ jobs:
     defaults:
       run:
         working-directory: backend
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -30,6 +32,10 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          # settings.xml with the "github" server, to download cartati-common from GitHub Packages
+          server-id: github
+          server-username: GITHUB_ACTOR
+          server-password: GITHUB_TOKEN
 
       - name: Build and test
         run: ./mvnw -B -pl ${{ matrix.service }} -am verify

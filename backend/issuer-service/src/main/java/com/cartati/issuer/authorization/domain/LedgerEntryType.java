@@ -1,0 +1,15 @@
+package com.cartati.issuer.authorization.domain;
+
+/**
+ * Kind of money movement (column ledger_entries.entry_type). The amount is always positive:
+ * the direction comes from the type.
+ * <ul>
+ *   <li>DEBIT: an approved payment (operation_id = transactionId). Written when the money is reserved.</li>
+ *   <li>REVERSAL: the payment is cancelled (operation_id = transactionId).</li>
+ *   <li>REFUND: money given back by a merchant (operation_id = refundId).</li>
+ *   <li>TOPUP: money added to a prepaid card (operation_id = topups.id).</li>
+ * </ul>
+ */
+public enum LedgerEntryType {
+    DEBIT, REVERSAL, REFUND, TOPUP
+}

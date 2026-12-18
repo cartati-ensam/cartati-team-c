@@ -1,0 +1,37 @@
+package com.cartati.issuer.authorization.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.cartati.common.money.Money;
+
+class LedgerEntryTest {
+
+    private static final Instant NOW = Instant.parse("2027-02-14T10:00:00Z");
+
+    @Test
+    void a_debit_uses_the_transaction_id_as_operation_id() {
+        UUID account = UUID.randomUUID();
+        UUID transaction = UUID.randomUUID();
+
+        LedgerEntry entry = LedgerEntry.debit(account, transaction, Money.mad(20_000), NOW);
+
+        assertThat(entry.getAccountId()).isEqualTo(account);
+        assertThat(entry.getTransactionId()).isEqualTo(transaction);
+        assertThat(entry.getOperationId()).isEqualTo(transaction);
+        assertThat(entry.getEntryType()).isEqualTo(LedgerEntryType.DEBIT);
+        assertThat(entry.getAmountCents()).isEqualTo(20_000L);
+        assertThat(entry.getCreatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void a_ledger_amount_is_always_positive() {
+        assertThatThrownBy(() -> LedgerEntry.debit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(0), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}

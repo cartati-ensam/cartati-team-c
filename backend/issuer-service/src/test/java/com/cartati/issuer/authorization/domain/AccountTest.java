@@ -1,0 +1,88 @@
+package com.cartati.issuer.authorization.domain;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import org.junit.jupiter.api.Test;
+
+import com.cartati.common.money.Money;
+
+/** The account's money rules (CFL-75), without database. */
+class AccountTest {
+
+    private static final UUID OWNER = UUID.randomUUID();
+    private static final UUID AGENT = UUID.randomUUID();
+    private static final Instant NOW = Instant.parse("2027-02-14T10:00:00Z");
+
+    @Test
+    void a_new_account_is_active_empty_and_keeps_its_owner_and_agent() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key-1", NOW);
+
+        assertThat(account.getId()).isNotNull();
+        assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
+        assertThat(account.balance()).isEqualTo(Money.mad(0));
+        assertThat(account.hold()).isEqualTo(Money.mad(0));
+        assertThat(account.available()).isEqualTo(Money.mad(0));
+        assertThat(account.getOwnerUserId()).isEqualTo(OWNER);
+        assertThat(account.getAgentId()).isEqualTo(AGENT);
+        assertThat(account.getIdempotencyKey()).isEqualTo("key-1");
+        assertThat(account.isOwnedBy(OWNER)).isTrue();
+        assertThat(account.isOwnedBy(AGENT)).isFalse();
+    }
+
+    @Test
+    void a_currency_that_does_not_exist_is_refused() {
+        assertThatThrownBy(() -> Account.open(OWNER, AccountType.CHECKING, "XXZ", AGENT, "key", NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void an_account_without_owner_or_agent_is_refused() {
+        assertThatThrownBy(() -> Account.open(null, AccountType.CHECKING, "MAD", AGENT, "key", NOW))
+                .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> Account.open(OWNER, AccountType.CHECKING, "MAD", null, "key", NOW))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void an_empty_account_cannot_pay_but_can_pay_nothing_more() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        assertThat(account.canPay(Money.mad(1))).isFalse();
+        assertThat(account.canPay(Money.mad(0))).isTrue();
+    }
+
+    @Test
+    void reserving_more_than_available_is_refused_and_changes_nothing() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        assertThatThrownBy(() -> account.reserve(Money.mad(1))).isInstanceOf(IllegalStateException.class);
+        assertThat(account.hold()).isEqualTo(Money.mad(0));
+    }
+
+    @Test
+    void a_reservation_must_be_positive() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        assertThatThrownBy(() -> account.reserve(Money.mad(0))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.reserve(Money.mad(-5))).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void the_account_only_pays_in_its_currency() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        assertThat(account.holds("MAD")).isTrue();
+        assertThat(account.holds("EUR")).isFalse();
+    }
+
+    @Test
+    void to_string_shows_neither_the_owner_nor_the_agent() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+
+        assertThat(account.toString()).doesNotContain(OWNER.toString()).doesNotContain(AGENT.toString());
+    }
+}

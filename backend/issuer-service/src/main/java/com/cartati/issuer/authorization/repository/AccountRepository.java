@@ -23,4 +23,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Account a WHERE a.id = :id")
     Optional<Account> findByIdForUpdate(@Param("id") UUID id);
+
+    /** The account opened with this Idempotency-Key, if any: a retried opening gets the same account. */
+    Optional<Account> findByIdempotencyKey(String idempotencyKey);
 }

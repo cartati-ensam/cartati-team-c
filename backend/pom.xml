@@ -31,13 +31,29 @@
         <spring-cloud.version>2023.0.3</spring-cloud.version>
         <springdoc.version>2.6.0</springdoc.version>
         <openapi-generator.version>7.8.0</openapi-generator.version>
+        <!-- Shared types of the platform (Money...), published to GitHub Packages (CFL-75) -->
+        <cartati-common.version>1.1.0</cartati-common.version>
         <!-- Bump deliberately, in a PR linked to a Jira ticket -->
         <contracts.version>contracts-v0.1</contracts.version>
         <contracts.base-url>https://raw.githubusercontent.com/cartati-ensam/cartati-platform/${contracts.version}/contracts</contracts.base-url>
     </properties>
 
+    <!-- cartati-common is downloaded from GitHub Packages: needs the "github" server in settings.xml
+         (CI: setup-java server-id; on a laptop: see cartati-platform/libs/cartati-common/README.md) -->
+    <repositories>
+        <repository>
+            <id>github</id>
+            <url>https://maven.pkg.github.com/cartati-ensam/cartati-platform</url>
+        </repository>
+    </repositories>
+
     <dependencyManagement>
         <dependencies>
+            <dependency>
+                <groupId>com.cartati</groupId>
+                <artifactId>cartati-common</artifactId>
+                <version>${cartati-common.version}</version>
+            </dependency>
             <dependency>
                 <groupId>org.springframework.cloud</groupId>
                 <artifactId>spring-cloud-dependencies</artifactId>

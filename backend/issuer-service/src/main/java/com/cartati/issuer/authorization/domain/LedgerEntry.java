@@ -1,0 +1,94 @@
+package com.cartati.issuer.authorization.domain;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+import com.cartati.common.money.Money;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+/**
+ * One movement of money on an account (table ledger_entries). Written once and never changed.
+ * The reconciliation module compares these lines with the clearing file on (operation_id, entry_type).
+ * The pair is UNIQUE in the database: the same payment is never written twice, whatever the retries.
+ */
+@Entity
+@Table(name = "ledger_entries")
+public class LedgerEntry {
+
+    @Id
+    private UUID id;
+
+    @Column(name = "account_id", nullable = false, updatable = false)
+    private UUID accountId;
+
+    @Column(name = "transaction_id", updatable = false)
+    private UUID transactionId;      // null for a top-up
+
+    @Column(name = "operation_id", nullable = false, updatable = false)
+    private UUID operationId;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "entry_type", nullable = false, updatable = false)
+    private LedgerEntryType entryType;
+
+    @Column(name = "amount_cents", nullable = false, updatable = false)
+    private long amountCents;        // always positive
+
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    protected LedgerEntry() {
+        // for JPA
+    }
+
+    /** An approved payment of {@code amount} on the account: operation_id = transactionId. */
+    public static LedgerEntry debit(UUID accountId, UUID transactionId, Money amount, Instant now) {
+        if (!amount.isPositive()) {
+            throw new IllegalArgumentException("A ledger amount is always positive");
+        }
+        LedgerEntry entry = new LedgerEntry();
+        entry.id = UUID.randomUUID();
+        entry.accountId = Objects.requireNonNull(accountId, "accountId");
+        entry.transactionId = Objects.requireNonNull(transactionId, "transactionId");
+        entry.operationId = transactionId;
+        entry.entryType = LedgerEntryType.DEBIT;
+        entry.amountCents = amount.amountMinor();
+        entry.createdAt = Objects.requireNonNull(now, "now");
+        return entry;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getAccountId() {
+        return accountId;
+    }
+
+    public UUID getTransactionId() {
+        return transactionId;
+    }
+
+    public UUID getOperationId() {
+        return operationId;
+    }
+
+    public LedgerEntryType getEntryType() {
+        return entryType;
+    }
+
+    public long getAmountCents() {
+        return amountCents;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+}

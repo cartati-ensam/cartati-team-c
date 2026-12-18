@@ -14,6 +14,7 @@ import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.cartati.common.money.Money;
 import com.cartati.issuer.authorization.client.CardServiceClient;
 import com.cartati.issuer.authorization.config.OtpProperties;
 import com.cartati.issuer.authorization.domain.Account;
@@ -21,6 +22,7 @@ import com.cartati.issuer.authorization.domain.Authorization;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
 import com.cartati.issuer.authorization.domain.CardSnapshot;
 import com.cartati.issuer.authorization.domain.DailySpend;
+import com.cartati.issuer.authorization.domain.LedgerEntry;
 import com.cartati.issuer.authorization.domain.OtpChallenge;
 import com.cartati.issuer.authorization.domain.RefusalCode;
 import com.cartati.issuer.authorization.dto.AuthorizationRequest;
@@ -34,6 +36,7 @@ import com.cartati.issuer.authorization.repository.AccountRepository;
 import com.cartati.issuer.authorization.repository.AuthorizationRepository;
 import com.cartati.issuer.authorization.repository.CardSnapshotRepository;
 import com.cartati.issuer.authorization.repository.DailySpendRepository;
+import com.cartati.issuer.authorization.repository.LedgerEntryRepository;
 import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
 
 /**
@@ -52,9 +55,10 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  *      right code                             -> decide (5)
  * 5. Decision, in ONE short transaction:
  *      lock the account (SELECT ... FOR UPDATE)
+ *      payment in another currency than the account -> SOLDE_INSUFFISANT
  *      daily / monthly limits                 -> PLAFOND_DEPASSE
- *      balance                                -> SOLDE_INSUFFISANT
- *      [CFL-75: debit + ledger_entries + daily_spend, here, under the same lock]
+ *      available money (balance - hold)       -> SOLDE_INSUFFISANT
+ *      CFL-75, same lock: reserve the amount (hold), ledger DEBIT line, daily_spend
  *      AUTORISEE + authorization code
  * </pre>
  *
@@ -72,6 +76,7 @@ public class AuthorizationService {
     private final AccountRepository accounts;
     private final CardSnapshotRepository cardSnapshots;
     private final DailySpendRepository dailySpend;
+    private final LedgerEntryRepository ledger;
     private final OtpChallengeRepository otpChallenges;
     private final CardServiceClient cardService;
     private final AuthorizationCodeGenerator codeGenerator;
@@ -83,13 +88,15 @@ public class AuthorizationService {
     @SuppressWarnings("java:S107")
     public AuthorizationService(AuthorizationRepository authorizations, AccountRepository accounts,
                                 CardSnapshotRepository cardSnapshots, DailySpendRepository dailySpend,
-                                OtpChallengeRepository otpChallenges, CardServiceClient cardService,
+                                LedgerEntryRepository ledger, OtpChallengeRepository otpChallenges,
+                                CardServiceClient cardService,
                                 AuthorizationCodeGenerator codeGenerator, OtpService otp,
                                 OtpProperties otpProperties, TransactionTemplate transaction, Clock clock) {
         this.authorizations = authorizations;
         this.accounts = accounts;
         this.cardSnapshots = cardSnapshots;
         this.dailySpend = dailySpend;
+        this.ledger = ledger;
         this.otpChallenges = otpChallenges;
         this.cardService = cardService;
         this.codeGenerator = codeGenerator;
@@ -247,9 +254,10 @@ public class AuthorizationService {
     // ── decision (rules 3 and 4) ────────────────────────────────────────────
 
     /**
-     * Rules 3 and 4. Runs inside a transaction: the account stays locked until commit.
-     * Returns only the decision, applied either to a new authorization (TERMINAL, WALLET_QR)
-     * or to the one waiting for its OTP: limits, balance and the future debit live in ONE place.
+     * Rules 3 and 4, then the reservation (CFL-75). Runs inside a transaction: the account stays locked
+     * until commit, so two payments never spend the same money. Returns only the decision, applied either
+     * to a new authorization (TERMINAL, WALLET_QR) or to the one waiting for its OTP: limits, balance
+     * and the reservation live in ONE place.
      */
     private Decision decideUnderLock(AuthorizationRequest request, CardVerificationResponse card) {
         long amount = request.amountMinor();
@@ -262,6 +270,13 @@ public class AuthorizationService {
             // saved WITHOUT the account id: authorizations.account_id must point to an existing account
             return Decision.refused(null, RefusalCode.BANQUE_INDISPONIBLE);
         }
+
+        // an account only pays in its own currency: it holds nothing in another one
+        if (!account.get().holds(request.currency())) {
+            log.warn("Devise du paiement différente de celle du compte : refus");
+            return Decision.refused(card.accountId(), RefusalCode.SOLDE_INSUFFISANT);
+        }
+        Money payment = Money.ofMinor(amount, request.currency());
 
         // limits unknown (card.status.changed not received yet): refuse, never pay without a limit
         Optional<CardSnapshot> limits = cardSnapshots.findById(card.cardId());
@@ -281,14 +296,18 @@ public class AuthorizationService {
             return Decision.refused(card.accountId(), RefusalCode.PLAFOND_DEPASSE);
         }
 
-        // rule 4: enough money
-        if (!account.get().canPay(amount)) {
+        // rule 4: enough AVAILABLE money (balance minus what other payments already reserved)
+        if (!account.get().canPay(payment)) {
             return Decision.refused(card.accountId(), RefusalCode.SOLDE_INSUFFISANT);
         }
 
-        // TODO CFL-75: debit the account, write the DEBIT ledger entry and add the amount to daily_spend
-        // HERE, in this same transaction and under this same lock. Until then an approval moves no money:
-        // do not deploy CFL-74 alone as a complete payment. Both paths (with and without OTP) come here.
+        // CFL-75: approved. Everything below is in this transaction, under this lock: all or nothing.
+        // The money is RESERVED (hold), the balance moves at the capture (other ticket).
+        // A duplicate that got this far fails on UNIQUE (operation_id, entry_type) and rolls back.
+        account.get().reserve(payment);
+        ledger.save(LedgerEntry.debit(card.accountId(), request.transactionId(), payment, clock.instant()));
+        dailySpend.addSpent(card.cardId(), today, amount);
+        log.info("Montant réservé sur le compte : {} centimes", amount);
         return Decision.approved(card.accountId(), codeGenerator.next());
     }
 
@@ -361,9 +380,15 @@ public class AuthorizationService {
                 && Objects.equals(stored.getMerchantId(), request.merchantId());
     }
 
-    /** A refusal; card is null when card-service could not answer. */
+    /**
+     * A refusal; card is null when card-service could not answer. The account is kept only if it exists
+     * here: authorizations.account_id is a foreign key, and card-service may name an account this bank
+     * does not have (the refusal would then fail with a 500).
+     */
     private Authorization refused(AuthorizationRequest request, CardVerificationResponse card, RefusalCode code) {
-        UUID accountId = card == null ? null : card.accountId();
+        UUID accountId = card == null || card.accountId() == null || !accounts.existsById(card.accountId())
+                ? null
+                : card.accountId();
         UUID cardId = card == null ? null : card.cardId();
         String maskedPan = card == null ? null : card.maskedPan();
         return Authorization.refused(request.transactionId(), accountId, cardId, request.amountMinor(),
