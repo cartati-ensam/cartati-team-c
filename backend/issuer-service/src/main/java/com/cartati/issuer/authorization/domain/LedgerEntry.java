@@ -64,6 +64,22 @@ public class LedgerEntry {
         return entry;
     }
 
+    /** Cash deposited at the counter (CFL-156): operation_id = deposits.id, no transaction. */
+    public static LedgerEntry deposit(UUID accountId, UUID depositId, Money amount, Instant now) {
+        if (!amount.isPositive()) {
+            throw new IllegalArgumentException("A ledger amount is always positive");
+        }
+        LedgerEntry entry = new LedgerEntry();
+        entry.id = UUID.randomUUID();
+        entry.accountId = Objects.requireNonNull(accountId, "accountId");
+        entry.transactionId = null;
+        entry.operationId = Objects.requireNonNull(depositId, "depositId");
+        entry.entryType = LedgerEntryType.DEPOSIT;
+        entry.amountCents = amount.amountMinor();
+        entry.createdAt = Objects.requireNonNull(now, "now");
+        return entry;
+    }
+
     public UUID getId() {
         return id;
     }

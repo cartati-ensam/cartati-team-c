@@ -132,6 +132,26 @@ public class Account {
         holdCents = hold().plus(amount).amountMinor();   // plus() refuses another currency
     }
 
+    /**
+     * Cash deposited at the counter (CFL-156): the balance goes up at once (no reservation, it is cash).
+     *
+     * @throws IllegalArgumentException if the amount is not positive or not in the account's currency
+     * @throws IllegalStateException    if the account is closed (check {@link #isClosed} first)
+     */
+    public void deposit(Money amount) {
+        if (!amount.isPositive()) {
+            throw new IllegalArgumentException("A deposit must be positive");
+        }
+        if (isClosed()) {
+            throw new IllegalStateException("A closed account receives nothing");
+        }
+        balanceCents = balance().plus(amount).amountMinor();   // plus() refuses another currency
+    }
+
+    public boolean isClosed() {
+        return status == AccountStatus.CLOSED;
+    }
+
     /** Can this user read the account? Only its owner. */
     public boolean isOwnedBy(UUID userId) {
         return ownerUserId.equals(userId);
