@@ -15,8 +15,10 @@ import org.springframework.boot.autoconfigure.amqp.RabbitRetryTemplateCustomizer
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.retry.policy.SimpleRetryPolicy;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 import com.cartati.issuer.authorization.exception.InvalidEventException;
+import com.cartati.issuer.authorization.messaging.CardOperationRecordedEvent;
 import com.cartati.issuer.authorization.messaging.CardStatusChangedEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -32,9 +34,13 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  *       Same settings as card-service: RabbitMQ refuses a queue or exchange declared with other ones.</li>
  *   <li>An invalid message (unreadable JSON, missing field) is not retried: it goes to the dead-letter queue
  *       at once. Only a passing failure (the database is busy...) is worth 3 attempts.</li>
+ *   <li>Producer of card.operation.recorded (CFL-158): declares its exchange "issuer" (topic, durable), the
+ *       same settings card-service uses to bind its queue to it. The events leave through the outbox:
+ *       scheduling runs the OutboxRelay.</li>
  * </ul>
  */
 @Configuration
+@EnableScheduling
 public class RabbitConfig {
 
     public static final String DEAD_LETTER_EXCHANGE = "cartati.dlx";
@@ -42,6 +48,11 @@ public class RabbitConfig {
     @Bean
     public TopicExchange cardsExchange() {
         return new TopicExchange(CardStatusChangedEvent.EXCHANGE, true, false);
+    }
+
+    @Bean
+    public TopicExchange issuerExchange() {
+        return new TopicExchange(CardOperationRecordedEvent.EXCHANGE, true, false);
     }
 
     @Bean
