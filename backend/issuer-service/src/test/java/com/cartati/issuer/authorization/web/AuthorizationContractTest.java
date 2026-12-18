@@ -4,6 +4,7 @@ import static com.atlassian.oai.validator.mockmvc.OpenApiValidationMatchers.open
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.io.InputStream;
@@ -226,6 +227,39 @@ class AuthorizationContractTest {
     }
 
     // ── GET /api/issuer/authorizations/{transactionId} ──────────────────────
+
+    @Test
+    void reversal_answers_follow_the_contract() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        authorize(body(transactionId, 10_000)).andExpect(status().isOk());
+
+        for (UUID id : List.of(transactionId, transactionId, UUID.randomUUID())) {   // first, retry, unknown payment
+            mvc.perform(post(AUTHORIZATIONS + "/{id}/reversal", id))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("ANNULEE"))
+                    .andExpect(jsonPath("$.authorizationCode").doesNotExist())
+                    .andExpect(openApi().isValid(contract));
+        }
+    }
+
+    @Test
+    void an_authorization_after_its_reversal_follows_the_contract() throws Exception {
+        UUID transactionId = UUID.randomUUID();
+        mvc.perform(post(AUTHORIZATIONS + "/{id}/reversal", transactionId)).andExpect(status().isOk());
+
+        authorize(body(transactionId, 10_000))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("REFUSEE"))
+                .andExpect(jsonPath("$.refusalCode").value("BANQUE_INDISPONIBLE"))
+                .andExpect(openApi().isValid(contract));
+    }
+
+    @Test
+    void reversal_of_an_invalid_transaction_id_400_follows_the_contract() throws Exception {
+        mvc.perform(post(AUTHORIZATIONS + "/not-a-uuid/reversal"))
+                .andExpect(status().isBadRequest())
+                .andExpect(openApi().isValid(problemContractForAnswersOnly));
+    }
 
     @Test
     void status_200_follows_the_contract() throws Exception {

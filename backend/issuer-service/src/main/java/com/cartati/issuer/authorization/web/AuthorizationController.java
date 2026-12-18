@@ -13,6 +13,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.cartati.issuer.authorization.dto.AuthorizationRequest;
 import com.cartati.issuer.authorization.dto.AuthorizationResponse;
 import com.cartati.issuer.authorization.service.AuthorizationService;
+import com.cartati.issuer.authorization.service.ReversalService;
 
 import io.micrometer.tracing.BaggageInScope;
 import io.micrometer.tracing.Tracer;
@@ -38,10 +39,12 @@ public class AuthorizationController {
     static final String TRANSACTION_ID = "transactionId";
 
     private final AuthorizationService authorizations;
+    private final ReversalService reversals;
     private final Tracer tracer;
 
-    public AuthorizationController(AuthorizationService authorizations, Tracer tracer) {
+    public AuthorizationController(AuthorizationService authorizations, ReversalService reversals, Tracer tracer) {
         this.authorizations = authorizations;
+        this.reversals = reversals;
         this.tracer = tracer;
     }
 
@@ -52,6 +55,19 @@ public class AuthorizationController {
         try (BaggageInScope baggage = tracer.createBaggageInScope(TRANSACTION_ID, transactionId);
              MDC.MDCCloseable txn = MDC.putCloseable(TRANSACTION_ID, transactionId)) {
             return authorizations.authorize(request);
+        }
+    }
+
+    /**
+     * Cancel a payment (CFL-88): sent by the switch after its 3 s timeout, or when the merchant cancels.
+     * No body. Always 200 ANNULEE, also for a retry and for a payment not received yet.
+     */
+    @PostMapping("/{transactionId}/reversal")
+    public AuthorizationResponse reverse(@PathVariable UUID transactionId) {
+        String id = transactionId.toString();
+        try (BaggageInScope baggage = tracer.createBaggageInScope(TRANSACTION_ID, id);
+             MDC.MDCCloseable txn = MDC.putCloseable(TRANSACTION_ID, id)) {
+            return reversals.reverse(transactionId);
         }
     }
 

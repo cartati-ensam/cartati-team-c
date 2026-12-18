@@ -65,19 +65,33 @@ public class CardOperationPublisher {
         if (authorization.getCardId() == null) {
             return;
         }
+        record(CardOperationRecordedEvent.AUTHORIZATION, authorization);
+    }
+
+    /**
+     * An approved payment was cancelled and its money released (CFL-88): REVERSAL / ANNULEE, with the amount of
+     * the payment. Call it only then: a payment that reserved nothing has nothing to show as given back.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void authorizationReversed(Authorization authorization) {
+        record(CardOperationRecordedEvent.REVERSAL, authorization);
+    }
+
+    private void record(String type, Authorization authorization) {
+        AuthorizationStatus status = authorization.getStatus();
         Instant now = clock.instant();
         RefusalCode refusalCode = status == AuthorizationStatus.REFUSEE ? authorization.getRefusalCode() : null;
         CardOperationRecordedEvent event = new CardOperationRecordedEvent(
                 UUID.randomUUID(), CardOperationRecordedEvent.TYPE, CardOperationRecordedEvent.SCHEMA_VERSION,
                 authorization.getUpdatedAt(),
-                authorization.getTransactionId(),      // operationId = transactionId for an AUTHORIZATION
+                authorization.getTransactionId(),      // operationId = transactionId for AUTHORIZATION and REVERSAL
                 authorization.getTransactionId(),
-                CardOperationRecordedEvent.AUTHORIZATION,
+                type,
                 authorization.getCardId(), status, refusalCode,
                 authorization.getAmountCents(), authorization.getCurrency(), authorization.getMerchantId(),
                 availableAfter(authorization));
         outbox.save(new OutboxEvent(event.eventId(), event.eventType(), toJson(event), now));
-        log.info("Événement {} ajouté à l'outbox : status={} eventId={}", event.eventType(), status,
+        log.info("Événement {} ajouté à l'outbox : type={} status={} eventId={}", event.eventType(), type, status,
                 event.eventId());
     }
 

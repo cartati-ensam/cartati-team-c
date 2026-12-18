@@ -64,6 +64,25 @@ public class LedgerEntry {
         return entry;
     }
 
+    /**
+     * Cancels a payment (CFL-88): same account, transaction and amount as its DEBIT line, which stays.
+     * operation_id = transactionId; UNIQUE (operation_id, entry_type): a payment is reversed once.
+     */
+    public static LedgerEntry reversalOf(LedgerEntry debit, Instant now) {
+        if (debit.entryType != LedgerEntryType.DEBIT) {
+            throw new IllegalArgumentException("Only a DEBIT can be reversed");
+        }
+        LedgerEntry entry = new LedgerEntry();
+        entry.id = UUID.randomUUID();
+        entry.accountId = debit.accountId;
+        entry.transactionId = debit.transactionId;
+        entry.operationId = debit.operationId;
+        entry.entryType = LedgerEntryType.REVERSAL;
+        entry.amountCents = debit.amountCents;
+        entry.createdAt = Objects.requireNonNull(now, "now");
+        return entry;
+    }
+
     /** Cash deposited at the counter (CFL-156): operation_id = deposits.id, no transaction. */
     public static LedgerEntry deposit(UUID accountId, UUID depositId, Money amount, Instant now) {
         if (!amount.isPositive()) {

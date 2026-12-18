@@ -44,6 +44,9 @@ public record CardOperationRecordedEvent(
     /** Exchange of the issuing bank's events (topic, durable), declared here by its producer. */
     public static final String EXCHANGE = "issuer";
 
-    /** The operation type of a payment decision. REVERSAL, REFUND and TOPUP come with their own tickets. */
+    /** The operation type of a payment decision. REFUND and TOPUP come with their own tickets. */
     public static final String AUTHORIZATION = "AUTHORIZATION";
+
+    /** The operation type of a cancelled payment, status ANNULEE (CFL-88). */
+    public static final String REVERSAL = "REVERSAL";
 }
