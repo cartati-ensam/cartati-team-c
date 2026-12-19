@@ -63,6 +63,22 @@ class LedgerEntryTest {
     }
 
     @Test
+    void a_refund_uses_the_refund_id_as_operation_id_and_keeps_the_payment() {
+        UUID account = UUID.randomUUID();
+        UUID payment = UUID.randomUUID();
+        UUID refund = UUID.randomUUID();
+
+        LedgerEntry entry = LedgerEntry.refund(account, payment, refund, Money.mad(5_000), NOW);
+
+        assertThat(entry.getEntryType()).isEqualTo(LedgerEntryType.REFUND);
+        assertThat(entry.getAccountId()).isEqualTo(account);
+        assertThat(entry.getTransactionId()).isEqualTo(payment);
+        assertThat(entry.getOperationId()).isEqualTo(refund);
+        assertThat(entry.getAmountCents()).isEqualTo(5_000L);
+        assertThat(entry.getCreatedAt()).isEqualTo(NOW);
+    }
+
+    @Test
     void a_reversal_copies_its_debit() {
         LedgerEntry debit = LedgerEntry.debit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(20_000), NOW);
 

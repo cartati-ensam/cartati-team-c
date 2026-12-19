@@ -83,6 +83,16 @@ public class LedgerEntry {
         return entry;
     }
 
+    /**
+     * Money given back by a merchant (CFL-110): operation_id = refundId, transaction_id = the payment.
+     * A payment can have several of them. The reconciliation compares them with the clearing file.
+     */
+    public static LedgerEntry refund(UUID accountId, UUID transactionId, UUID refundId, Money amount, Instant now) {
+        LedgerEntry entry = withoutTransaction(LedgerEntryType.REFUND, accountId, refundId, amount, now);
+        entry.transactionId = Objects.requireNonNull(transactionId, "transactionId");
+        return entry;
+    }
+
     /** Cash deposited at the counter (CFL-156): operation_id = deposits.id, no transaction. */
     public static LedgerEntry deposit(UUID accountId, UUID depositId, Money amount, Instant now) {
         return withoutTransaction(LedgerEntryType.DEPOSIT, accountId, depositId, amount, now);

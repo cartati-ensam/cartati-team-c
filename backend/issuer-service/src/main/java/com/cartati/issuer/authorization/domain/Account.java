@@ -149,7 +149,8 @@ public class Account {
     }
 
     /**
-     * Money received, cash at the counter (CFL-156) or a top-up (CFL-121): the balance goes up at once.
+     * Money received, cash at the counter (CFL-156), a top-up (CFL-121) or a refund (CFL-110): the balance
+     * goes up at once.
      *
      * @throws IllegalArgumentException if the amount is not positive or not in the account's currency
      * @throws IllegalStateException    if the account is closed (check {@link #isClosed} first)

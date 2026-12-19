@@ -126,6 +126,30 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         };
     }
 
+    /** 409: same refundId, another refund (CFL-110). */
+    @ExceptionHandler(RefundConflictException.class)
+    public ProblemDetail handleRefundConflict(RefundConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Identifiant déjà utilisé avec d'autres données",
+                "refundId déjà utilisé pour un autre remboursement (transaction, montant ou devise)");
+    }
+
+    /** 409 when the payment cannot be given back, 400 for another currency (CFL-110). */
+    @ExceptionHandler(RefundRefusedException.class)
+    public ProblemDetail handleRefundRefused(RefundRefusedException ex) {
+        ProblemDetail problem = switch (ex.getReason()) {
+            case PAYMENT_NOT_APPROVED -> problem(HttpStatus.CONFLICT, "INVALID_STATUS_TRANSITION",
+                    "Remboursement impossible", "Seul un paiement accepté peut être remboursé");
+            case EXCEEDS_PAYMENT -> problem(HttpStatus.CONFLICT, "REFUND_EXCEEDS_PAYMENT",
+                    "Remboursement trop élevé", "Le total remboursé dépasserait le montant du paiement");
+            case ACCOUNT_CLOSED -> problem(HttpStatus.CONFLICT, "ACCOUNT_CLOSED", "Compte fermé",
+                    "Un compte fermé ne reçoit pas de remboursement");
+            case OTHER_CURRENCY -> problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Requête invalide",
+                    "La devise n'est pas celle du paiement");
+        };
+        problem.setProperty("transactionId", ex.getTransactionId());
+        return problem;
+    }
+
     /** 404: a card the issuer does not know (CFL-156). */
     @ExceptionHandler(CardNotFoundException.class)
     public ProblemDetail handleCardNotFound(CardNotFoundException ex) {

@@ -14,6 +14,7 @@ import com.cartati.issuer.authorization.domain.Account;
 import com.cartati.issuer.authorization.domain.Authorization;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
 import com.cartati.issuer.authorization.domain.CardSnapshot;
+import com.cartati.issuer.authorization.domain.LedgerEntry;
 import com.cartati.issuer.authorization.domain.OutboxEvent;
 import com.cartati.issuer.authorization.domain.RefusalCode;
 import com.cartati.issuer.authorization.domain.Topup;
@@ -102,6 +103,22 @@ public class CardOperationPublisher {
                 topup.getCreatedAt(), topup.getId(), null, CardOperationRecordedEvent.TOPUP, topup.getCardId(),
                 CardOperationRecordedEvent.CREDITEE, null, topup.amount().amountMinor(),
                 topup.amount().currencyCode(), null, prepaid.available().amountMinor()));
+    }
+
+    /**
+     * A payment was given back, in full or in part (CFL-110): REFUND / REMBOURSEE, operationId = refundId, with
+     * the amount of THIS refund.
+     *
+     * @param account the credited account, still locked by the transaction of the refund
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void paymentRefunded(Authorization payment, LedgerEntry refund, Account account) {
+        save(new CardOperationRecordedEvent(
+                UUID.randomUUID(), CardOperationRecordedEvent.TYPE, CardOperationRecordedEvent.SCHEMA_VERSION,
+                refund.getCreatedAt(), refund.getOperationId(), payment.getTransactionId(),
+                CardOperationRecordedEvent.REFUND, payment.getCardId(), CardOperationRecordedEvent.REMBOURSEE, null,
+                refund.getAmountCents(), payment.getCurrency(), payment.getMerchantId(),
+                account.available().amountMinor()));
     }
 
     private void record(String type, Authorization authorization, Long balanceAfterMinor) {
