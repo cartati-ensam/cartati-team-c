@@ -44,18 +44,20 @@ public class CardControlService {
     private final LimitsProperties limitsProperties;
     private final CardEventPublisher events;
     private final AccessPolicy access;
+    private final WalletService wallet;
     private final Clock clock;
 
     @SuppressWarnings("java:S107")
     public CardControlService(CardRepository cards, CardLimitsRepository limits, CardStatusHistoryRepository history,
                               LimitsProperties limitsProperties, CardEventPublisher events, AccessPolicy access,
-                              Clock clock) {
+                              WalletService wallet, Clock clock) {
         this.cards = cards;
         this.limits = limits;
         this.history = history;
         this.limitsProperties = limitsProperties;
         this.events = events;
         this.access = access;
+        this.wallet = wallet;
         this.clock = clock;
     }
 
@@ -80,6 +82,9 @@ public class CardControlService {
         cards.flush();   // the new version is now on the card: it becomes the event's sequence
         history.save(new CardStatusHistory(card.getId(), from, target, caller.userId().toString(), clock.instant()));
         events.cardStatusChanged(card, currentLimits(cardId), reason);
+        if (target == CardStatus.OPPOSED) {
+            wallet.revokeOnOpposition(cardId);   // final: its wallet token is revoked too (CFL-133)
+        }
         log.info("Statut de carte changé id={} pan={} {} -> {}", card.getId(), card.getPanMasked(), from, target);
         return card;
     }

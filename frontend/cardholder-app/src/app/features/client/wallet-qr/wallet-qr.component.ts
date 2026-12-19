@@ -10,7 +10,8 @@ const PERIMETER = 1100;
 
 /**
  * C-11b · Payer par QR (plein écran). One-time token + cryptogram, regenerated after 60 s.
- * Read by the merchant terminal (A-06). fraud-service token module (P4 Safia): MISSING-ENDPOINT TOK-01.
+ * Read by the merchant terminal (A-06, CFL-134). Built on the phone (CFL-133): CTI2.<token>.<nonce>.<cryptogram>,
+ * cryptogram = HMAC-SHA256(deviceId, token:nonce), checked once by fraud-service (P4 Safia).
  */
 @Component({
   selector: 'app-wallet-qr',

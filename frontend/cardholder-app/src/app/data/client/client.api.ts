@@ -1,15 +1,16 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, forkJoin, map, of, switchMap } from 'rxjs';
+import { Observable, forkJoin, from, map, of, switchMap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
-import { formatAmount } from '../../core/format';
+import { formatAmount, uuid } from '../../core/format';
 import { UserProfile } from '../../core/models/auth.model';
 import {
   Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
 } from '../../core/models/bank.model';
 import { missingEndpoint } from '../missing-endpoint';
 import { BackendAccount, BackendCardholder, toAccount, toCardholder } from './account-mapper';
+import { WALLET_QR_PREFIX, WalletKeys, cryptogram, newDeviceId } from './wallet-keys';
 import {
   BackendOperation, BackendOperationDetail, BackendPage, FILTER_TO_TYPE, splitOperationId, toOperation, toOperationPage
 } from './operation-mapper';
@@ -19,6 +20,9 @@ import { mockDelay, mockError } from '../mock-delay';
 export interface Page<T> { content: T[]; totalElements: number; totalPages: number; number: number; size: number }
 export interface OperationQuery { type: OperationFilter; cardId?: string; page: number; size: number }
 /** issuer-service TopUpResponse (CFL-121), amounts in cents. */
+/** card-service WalletResponse (CFL-133). */
+interface WalletResponse { cardId: string; maskedPan: string; token: string; expiresAt: string }
+
 export interface TopupResult {
   topupId: string;
   cardId: string;
@@ -105,7 +109,14 @@ export abstract class ClientApi {
 @Injectable()
 export class HttpClientApi extends ClientApi {
   private readonly http = inject(HttpClient);
+  private readonly walletKeys = inject(WalletKeys);
   private readonly base = `${environment.gatewayBaseUrl}/api`;
+
+  /** card-service does not say which cards are in a wallet: this phone knows the ones it added (CFL-133). */
+  private readonly withWallet = (card: Card): Card => {
+    const entry = this.walletKeys.get(card.id);
+    return entry && card.status !== 'OPPOSED' && card.status !== 'CLOSED' ? { ...card, walletToken: entry.token } : { ...card, walletToken: undefined };
+  };
 
   /**
    * Exists (CFL-76): GET /api/cardholders/me (card-service, from X-User-Id) + GET /api/users/me (user-service:
@@ -137,27 +148,28 @@ export class HttpClientApi extends ClientApi {
 
   /** Exists: GET /api/cardholders/{id}/cards */
   cards(holderId: string): Observable<Card[]> {
-    return this.http.get<Card[]>(`${this.base}/cardholders/${holderId}/cards`);
+    return this.http.get<Card[]>(`${this.base}/cardholders/${holderId}/cards`).pipe(map((cards) => cards.map(this.withWallet)));
   }
 
   /** Exists: GET /api/cards/{id} */
   card(cardId: string): Observable<Card> {
-    return this.http.get<Card>(`${this.base}/cards/${cardId}`);
+    return this.http.get<Card>(`${this.base}/cards/${cardId}`).pipe(map(this.withWallet));
   }
 
   /** Exists: POST /api/cards/{id}/block */
   block(cardId: string): Observable<Card> {
-    return this.http.post<Card>(`${this.base}/cards/${cardId}/block`, { reason: 'Blocage par le porteur' });
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/block`, { reason: 'Blocage par le porteur' }).pipe(map(this.withWallet));
   }
 
   /** Exists: POST /api/cards/{id}/unblock */
   unblock(cardId: string): Observable<Card> {
-    return this.http.post<Card>(`${this.base}/cards/${cardId}/unblock`, { reason: 'Déblocage par le porteur' });
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/unblock`, { reason: 'Déblocage par le porteur' }).pipe(map(this.withWallet));
   }
 
   /** Exists: POST /api/cards/{id}/oppose (final) */
   oppose(cardId: string, reason: string): Observable<Card> {
-    return this.http.post<Card>(`${this.base}/cards/${cardId}/oppose`, { reason });
+    this.walletKeys.remove(cardId);   // card-service revokes the token of an opposed card (CFL-133)
+    return this.http.post<Card>(`${this.base}/cards/${cardId}/oppose`, { reason }).pipe(map(this.withWallet));
   }
 
   /** Exists: GET /api/cards/{id}/limits, with the bounds since CFL-155. Usage (ISS-05) is not returned yet. */
@@ -220,19 +232,43 @@ export class HttpClientApi extends ClientApi {
       { headers: { 'Idempotency-Key': idempotencyKey } });
   }
 
+  /**
+   * Exists (CFL-133): POST /api/cards/{id}/wallet. The phone makes a random deviceId (the cryptogram key), card-service
+   * asks fraud-service for a token. Both stay on this phone only; the card number never comes here.
+   */
   addToWallet(cardId: string): Observable<Card> {
-    // TODO(MISSING-ENDPOINT: CRD-06)
-    return missingEndpoint('CRD-06', `POST /api/cards/${cardId}/wallet`);
+    const deviceId = newDeviceId();
+    return this.http.post<WalletResponse>(`${this.base}/cards/${cardId}/wallet`, { deviceId }).pipe(
+      switchMap((r) => {
+        this.walletKeys.put(cardId, { token: r.token, deviceId, expiresAt: r.expiresAt });
+        return this.card(cardId);
+      })
+    );
   }
 
+  /** Exists (CFL-133): DELETE /api/cards/{id}/wallet, the token is revoked. The local keys go too. */
   removeFromWallet(cardId: string): Observable<Card> {
-    // TODO(MISSING-ENDPOINT: CRD-06)
-    return missingEndpoint('CRD-06', `DELETE /api/cards/${cardId}/wallet`);
+    return this.http.delete<void>(`${this.base}/cards/${cardId}/wallet`).pipe(
+      switchMap(() => {
+        this.walletKeys.remove(cardId);
+        return this.card(cardId);
+      })
+    );
   }
 
+  /**
+   * Built on the phone, no call: a new nonce and its cryptogram, read by the merchant terminal (CFL-134), checked once by
+   * fraud-service (CFL-132). The 60 s countdown is for the screen: fraud-service only refuses a nonce used twice.
+   */
   walletQr(cardId: string): Observable<WalletQr> {
-    // TODO(MISSING-ENDPOINT: TOK-01) one-time token + cryptogram, read by the merchant terminal (A-06).
-    return missingEndpoint('TOK-01', `POST /api/tokens (cardId ${cardId})`);
+    const entry = this.walletKeys.get(cardId);
+    if (!entry) {
+      return throwError(() => new Error('Cette carte n\'est pas dans le portefeuille de cet appareil. Ajoutez-la depuis le détail de la carte.'));
+    }
+    const nonce = uuid();
+    return from(cryptogram(entry.deviceId, entry.token, nonce)).pipe(
+      map((c) => ({ payload: `${WALLET_QR_PREFIX}.${entry.token}.${nonce}.${c}`, expiresAt: new Date(Date.now() + 60000).toISOString() }))
+    );
   }
 }
 
@@ -384,9 +420,9 @@ export class MockClientApi extends ClientApi {
       return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
     }
     if (card.status !== 'ACTIVE' || card.productType === 'VIRTUAL') {
-      return mockError(409, 'INVALID_STATUS_TRANSITION', 'Seule une carte physique active peut être ajoutée au portefeuille.');
+      return mockError(409, 'CARD_NOT_ACTIVE', 'Seule une carte physique active peut être ajoutée au portefeuille.');
     }
-    card.walletToken = card.walletToken ?? `tok_${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+    card.walletToken = card.walletToken ?? newDeviceId();   // same shape as a fraud-service token: 43 base64url characters
     return mockDelay(card, 800);
   }
 
@@ -407,9 +443,9 @@ export class MockClientApi extends ClientApi {
     if (card.status !== 'ACTIVE') {
       return mockError(409, 'INVALID_STATUS_TRANSITION', 'Carte bloquée : paiement par QR impossible.');
     }
-    const cryptogram = Math.random().toString(16).slice(2, 8);
-    // Same format as the merchant terminal mock (A-06): CTI1.<token>.cry_<one-time cryptogram>
-    return mockDelay({ payload: `CTI1.${card.walletToken}.cry_${cryptogram}`, expiresAt: new Date(Date.now() + 60000).toISOString() }, 500);
+    const fakeCryptogram = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, '0')).join('');
+    // Same text as in HTTP mode (CFL-133), read by the merchant terminal (CFL-134): CTI2.<token>.<nonce>.<cryptogram>
+    return mockDelay({ payload: `${WALLET_QR_PREFIX}.${card.walletToken}.${uuid()}.${fakeCryptogram}`, expiresAt: new Date(Date.now() + 60000).toISOString() }, 500);
   }
 
   private changeStatus(cardId: string, status: Card['status']): Observable<Card> {

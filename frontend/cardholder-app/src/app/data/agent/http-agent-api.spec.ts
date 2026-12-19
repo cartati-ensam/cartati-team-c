@@ -1,6 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { AuthService } from '../../core/auth/auth.service';
 import { CardLimits } from '../../core/models/bank.model';
 import { Page, HttpClientApi } from '../client/client.api';
 import { AgentStats, ClientRow, HttpAgentApi } from './agent.api';
@@ -14,7 +16,8 @@ describe('card-service calls of CFL-155', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [HttpAgentApi, HttpClientApi, provideHttpClient(), provideHttpClientTesting()]
+      providers: [HttpAgentApi, HttpClientApi, provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { session: signal({ userId: 'u1' }) } }]
     });
     agent = TestBed.inject(HttpAgentApi);
     client = TestBed.inject(HttpClientApi);

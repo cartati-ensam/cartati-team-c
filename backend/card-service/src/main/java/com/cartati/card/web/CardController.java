@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.cartati.card.config.LimitsProperties;
+import com.cartati.card.dto.AddToWalletRequest;
 import com.cartati.card.domain.CardStatus;
 import com.cartati.card.dto.CardLimitsResponse;
 import com.cartati.card.dto.CardResponse;
@@ -24,11 +26,13 @@ import com.cartati.card.dto.IssuedCardResponse;
 import com.cartati.card.dto.StatusChangeRequest;
 import com.cartati.card.dto.UpdateLimitsRequest;
 import com.cartati.card.dto.VirtualCardResponse;
+import com.cartati.card.dto.WalletResponse;
 import com.cartati.card.exception.VirtualCardRefusedException;
 import com.cartati.card.service.CallerIdentity;
 import com.cartati.card.service.CardControlService;
 import com.cartati.card.service.CardService;
 import com.cartati.card.service.VirtualCardService;
+import com.cartati.card.service.WalletService;
 
 import jakarta.validation.Valid;
 
@@ -42,13 +46,15 @@ public class CardController {
     private final CardControlService control;
     private final VirtualCardService virtualCards;
     private final LimitsProperties limitsProperties;
+    private final WalletService wallet;
 
     public CardController(CardService cards, CardControlService control, VirtualCardService virtualCards,
-                          LimitsProperties limitsProperties) {
+                          LimitsProperties limitsProperties, WalletService wallet) {
         this.cards = cards;
         this.control = control;
         this.virtualCards = virtualCards;
         this.limitsProperties = limitsProperties;
+        this.wallet = wallet;
     }
 
     /**
@@ -135,6 +141,27 @@ public class CardController {
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
         return CardLimitsResponse.from(control.changeLimits(id, request.dailyLimitMinor(),
                 request.monthlyLimitMinor(), Caller.from(userId, roles)), limitsProperties);
+    }
+
+    /**
+     * Adds the card to the holder's phone (CFL-133): 201 with the token the QR codes carry. Only the holder.
+     * 400 virtual card or bad deviceId, 409 CARD_NOT_ACTIVE, 503 TOKEN_SERVICE_UNAVAILABLE.
+     */
+    @PostMapping("/{id}/wallet")
+    public ResponseEntity<WalletResponse> addToWallet(@PathVariable UUID id, @Valid @RequestBody AddToWalletRequest request,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        WalletResponse body = wallet.add(id, request.deviceId(), Caller.from(userId, roles));
+        return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(body);
+    }
+
+    /** Removes the card from the wallet: the token is revoked. 204, also when it was not in the wallet. */
+    @DeleteMapping("/{id}/wallet")
+    public ResponseEntity<Void> removeFromWallet(@PathVariable UUID id,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        wallet.remove(id, Caller.from(userId, roles));
+        return ResponseEntity.noContent().build();
     }
 
     private static UUID idempotencyKey(String header) {

@@ -1,6 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { AuthService } from '../../core/auth/auth.service';
 import { Account, Cardholder } from '../../core/models/bank.model';
 import { HttpClientApi } from './client.api';
 
@@ -11,7 +13,8 @@ describe('HttpClientApi (CFL-76: cardholder and balance)', () => {
   let http: HttpTestingController;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [HttpClientApi, provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [HttpClientApi, provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { session: signal({ userId: 'u1' }) } }] });
     client = TestBed.inject(HttpClientApi);
     http = TestBed.inject(HttpTestingController);
   });

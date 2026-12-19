@@ -42,6 +42,19 @@ public class AccessPolicy {
         }
     }
 
+    /**
+     * Only the card's own holder, even for an AGENT or ADMIN: what lives on the holder's phone (the wallet, CFL-133)
+     * is never done by staff on their behalf.
+     */
+    public void checkOwner(Card card, CallerIdentity caller) {
+        boolean owner = holders.findById(card.getHolderId())
+                .map(holder -> holder.getUserId().equals(caller.userId()))
+                .orElse(false);
+        if (!owner) {
+            throw new ForbiddenException();
+        }
+    }
+
     public void requireStaff(CallerIdentity caller) {
         if (!caller.isStaff()) {
             throw new ForbiddenException();

@@ -18,11 +18,9 @@ All amounts are integer minor units (`amountMinor`, MAD cents). All errors are R
 
 | id | endpoint | team | service | owner | screens |
 |---|---|---|---|---|---|
-| CRD-06 | `POST` / `DELETE /api/cards/{cardId}/wallet` | C | card-service | P6 Soufiane | C-03, C-11 |
 | ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
 | ISS-05 | `GET /api/issuer/cards/{cardId}/usage` (spent today / this month) | C | issuer-service · authorization | P5 Btissam | C-03, C-04 |
 | ISS-06 | `GET /api/issuer/otp/pending` | C | issuer-service · authorization | P5 Btissam | C-07 |
-| TOK-01 | `POST /api/tokens` (one-time wallet QR token) | B | fraud-service · token | P4 Safia | C-11b (read by A-06 in merchant-web) |
 | USR-02 | `PATCH /api/users/{id}/unblock` (+ unlock after 5 failures) | platform | user-service | P7 Mouad | D-03, G-04 |
 | USR-03 | `POST /api/users/{id}/reset-password` | platform | user-service | P7 Mouad | D-03 |
 | USR-04 | server filters on `GET /api/users`, more fields in `UserResponse`, `GET /api/users/stats` | platform | user-service | P7 Mouad | D-01, D-03 |
@@ -42,6 +40,7 @@ Endpoints already wired (they exist today):
 - `POST /api/cards/virtual` (card-service, CFL-126; wired in C-08/C-09 by CFL-127; see the CRD-03 section below)
 - `POST /api/issuer/accounts`, `POST /api/issuer/accounts/{accountId}/deposits` (issuer-service, CFL-75 and CFL-156; wired in G-03 and G-04 by CFL-127; see ISS-01 and ISS-04 below)
 - `POST /api/issuer/prepaid/{cardId}/topup` (issuer-service, CFL-121; wired in C-10 by CFL-127; see ISS-03 below)
+- `POST` / `DELETE /api/cards/{cardId}/wallet` (card-service, CFL-133; the QR code is built on the phone, no endpoint; see CRD-06 and TOK-01 below)
 
 ---
 
@@ -104,13 +103,22 @@ Endpoints already wired (they exist today):
 
 - **Screens:** C-03 (add to wallet), C-11 (wallet)
 - **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** Add a card to the in-app wallet, or remove it. Only an `ACTIVE` card can be added.
-- **Request:** no body.
-- **Response:** `200 CardResponse` with `"inWallet": true|false`.
-  Errors:
-  - `409 INVALID_STATUS_TRANSITION`: card not active
-  - `403 FORBIDDEN`: not the logged-in holder
-- **Notes:** Idempotent: adding a card already in the wallet returns the same 200. Removing it also invalidates its QR tokens (TOK-01).
+- **Status:** done in CFL-133 (backend and app).
+- **Purpose:** Add a card to the phone's wallet, or remove it. Only the card's holder (not an AGENT or ADMIN), only an `ACTIVE`, not expired, physical card.
+- **Add:** `POST /api/cards/{cardId}/wallet` with `{ "deviceId": "<32 to 128 base64url characters>" }`.
+  - The app makes `deviceId` = 32 random bytes in base64url and keeps it on the phone. It is the key of every QR cryptogram, so it is never shown, never put in the QR code, and card-service does not store it.
+  - card-service decrypts the card number, calls fraud-service `POST /api/tokens` (P4 Safia, 1 s timeout) and keeps only the token in `wallet_provisions`.
+  - `201 { "cardId": "…", "maskedPan": "497010******1234", "token": "…", "expiresAt": "…" }`, `Cache-Control: no-store`.
+  - Adding the card again (new phone) revokes the previous token: one phone per card.
+- **Remove:** `DELETE /api/cards/{cardId}/wallet` → `204`, also when the card was not in the wallet. The token is revoked at fraud-service.
+- **Errors:**
+  - `400 VALIDATION_ERROR`: virtual card, missing or too short `deviceId`
+  - `401 UNAUTHENTICATED`: no `X-User-Id`
+  - `403 FORBIDDEN`: not the card's holder (an AGENT or ADMIN too)
+  - `404 CARD_NOT_FOUND`
+  - `409 CARD_NOT_ACTIVE`: blocked, opposed, closed or expired card
+  - `503 TOKEN_SERVICE_UNAVAILABLE`: fraud-service does not answer, or has no `TOKEN_ENCRYPTION_KEY`. Nothing is saved.
+- **Notes:** An opposition revokes the token too (final). A blocked card keeps its token, but the card check (CFL-73) refuses its payments.
 
 ### ISS-01 — POST /api/issuer/accounts (done: backend CFL-75, app CFL-127)
 
@@ -239,19 +247,19 @@ Endpoints already wired (they exist today):
   - Done in CFL-84. `merchantId` instead of `merchantName`: the issuer only receives the merchant id from the switch.
   - The code is checked with its `OTP_HMAC_SECRET` HMAC, and kept AES-256-GCM encrypted (`OTP_ENCRYPTION_KEY`) only while the payment waits: wiped once it is decided or expired. Only the owner of the account gets it; it is never logged.
 
-### TOK-01 — POST /api/tokens
+### TOK-01 — the wallet QR code (done in CFL-133: built on the phone, no endpoint)
 
 - **Screens:** C-11b (wallet QR); read by A-06 in merchant-web (see PAY-02 in `cartati-team-a/MISSING-ENDPOINTS.md`)
 - **Team / Service / Owner:** Team B / fraud-service, module `token` / P4 Safia
-- **Purpose:** Get a one-time token and cryptogram for a card in the wallet. The app turns it into a QR the terminal scans.
-- **Request:**
-  ```json
-  { "cardId": "…", "channel": "WALLET_QR" }
-  ```
-- **Response:** `201 { "token": "tok_…", "cryptogram": "cry_…", "expiresAt": "…" }`. The app encodes `CTI1.<token>.<cryptogram>`, valid 60 s; it asks a new one on expiry.
-  Errors:
-  - `409 INVALID_STATUS_TRANSITION`: card not active or not in the wallet
-- **Notes:** Single use: a token already used or expired is refused at authorization. Never put the PAN in the QR.
+- **What changed:** no endpoint is needed. `POST /api/tokens` takes the card number in clear, so only card-service calls it (CRD-06), and the gateway does not route it. The phone builds each QR code itself.
+- **QR text:** `CTI2.<token>.<nonce>.<cryptogram>`
+  - `token`: the token from CRD-06 (43 base64url characters, no `.`)
+  - `nonce`: a new UUID for every QR code
+  - `cryptogram` = HMAC-SHA256(key = `deviceId`, message = `token + ":" + nonce`), lowercase hexadecimal (rule of fraud-service, `CryptogramVerifier`)
+- **Payment:** the terminal (CFL-134, P1 Hanane) splits the text on `.` and sends `token`, `nonce` and `cryptogram`, channel `WALLET_QR`. The switch asks fraud-service `/api/tokens/resolve` (contract fraud-service.provides-to.switch-service.yaml).
+- **Notes:**
+  - Single use: fraud-service refuses a nonce seen twice (CFL-132). The 60 s countdown of the app is only for the screen.
+  - Never the card number in the QR code.
 
 ### USR-02 — PATCH /api/users/{id}/unblock
 
