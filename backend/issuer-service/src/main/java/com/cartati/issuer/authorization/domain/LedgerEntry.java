@@ -85,6 +85,21 @@ public class LedgerEntry {
 
     /** Cash deposited at the counter (CFL-156): operation_id = deposits.id, no transaction. */
     public static LedgerEntry deposit(UUID accountId, UUID depositId, Money amount, Instant now) {
+        return withoutTransaction(LedgerEntryType.DEPOSIT, accountId, depositId, amount, now);
+    }
+
+    /** Money received by a prepaid account (CFL-121): operation_id = topups.id, no transaction. */
+    public static LedgerEntry topup(UUID prepaidAccountId, UUID topupId, Money amount, Instant now) {
+        return withoutTransaction(LedgerEntryType.TOPUP, prepaidAccountId, topupId, amount, now);
+    }
+
+    /** The same money leaving the current account (CFL-121): same operation_id as the TOPUP line. */
+    public static LedgerEntry topupDebit(UUID sourceAccountId, UUID topupId, Money amount, Instant now) {
+        return withoutTransaction(LedgerEntryType.TOPUP_DEBIT, sourceAccountId, topupId, amount, now);
+    }
+
+    private static LedgerEntry withoutTransaction(LedgerEntryType type, UUID accountId, UUID operationId,
+                                                  Money amount, Instant now) {
         if (!amount.isPositive()) {
             throw new IllegalArgumentException("A ledger amount is always positive");
         }
@@ -92,8 +107,8 @@ public class LedgerEntry {
         entry.id = UUID.randomUUID();
         entry.accountId = Objects.requireNonNull(accountId, "accountId");
         entry.transactionId = null;
-        entry.operationId = Objects.requireNonNull(depositId, "depositId");
-        entry.entryType = LedgerEntryType.DEPOSIT;
+        entry.operationId = Objects.requireNonNull(operationId, "operationId");
+        entry.entryType = type;
         entry.amountCents = amount.amountMinor();
         entry.createdAt = Objects.requireNonNull(now, "now");
         return entry;

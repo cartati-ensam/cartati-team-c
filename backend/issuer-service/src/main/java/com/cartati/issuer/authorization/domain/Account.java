@@ -149,7 +149,7 @@ public class Account {
     }
 
     /**
-     * Cash deposited at the counter (CFL-156): the balance goes up at once (no reservation, it is cash).
+     * Money received, cash at the counter (CFL-156) or a top-up (CFL-121): the balance goes up at once.
      *
      * @throws IllegalArgumentException if the amount is not positive or not in the account's currency
      * @throws IllegalStateException    if the account is closed (check {@link #isClosed} first)
@@ -162,6 +162,27 @@ public class Account {
             throw new IllegalStateException("A closed account receives nothing");
         }
         balanceCents = balance().plus(amount).amountMinor();   // plus() refuses another currency
+    }
+
+    /**
+     * Money moved to a prepaid card (CFL-121): the balance goes down at once. No reservation: unlike a payment,
+     * nothing is captured later. Money already reserved by payments cannot leave.
+     *
+     * @throws IllegalArgumentException if the amount is not positive or not in the account's currency
+     * @throws IllegalStateException    if the account is closed or has not enough available money
+     *                                  (check {@link #isClosed} and {@link #canPay} first)
+     */
+    public void withdraw(Money amount) {
+        if (!amount.isPositive()) {
+            throw new IllegalArgumentException("A withdrawal must be positive");
+        }
+        if (isClosed()) {
+            throw new IllegalStateException("Nothing leaves a closed account this way");
+        }
+        if (!canPay(amount)) {
+            throw new IllegalStateException("Not enough available money to withdraw");
+        }
+        balanceCents = balance().minus(amount).amountMinor();   // refuses another currency
     }
 
     public boolean isClosed() {

@@ -154,14 +154,23 @@ Endpoints already wired (they exist today):
 - **Purpose:** Move money from the current account to the prepaid card, in one local transaction.
 - **Request:**
   ```json
-  { "sourceAccountId": "…", "amountMinor": 50000 }
+  { "sourceAccountId": "…", "amountMinor": 50000, "currency": "MAD" }
   ```
-  With an `Idempotency-Key` header.
-- **Response:** `200 { "operationId": "…", "prepaidBalanceMinor": 120000, "sourceAvailableMinor": 830000 }`
+  With an `Idempotency-Key` header: a UUID, it becomes the `topupId`.
+- **Response:** `200 { "topupId": "…", "cardId": "…", "amountMinor": 50000, "prepaidBalanceMinor": 120000, "sourceAvailableMinor": 830000, "createdAt": "…" }`
   Errors:
-  - `422 VALIDATION_ERROR` with detail "insufficient funds": not enough on the source account (no such `ErrorCode` today)
-  - `422 VALIDATION_ERROR`: amount ≤ 0 or above the max prepaid balance
-- **Notes:** Must emit `card.operation.recorded` so the card history (`GET /api/cardholders/{holderId}/operations`) shows a "Recharge".
+  - `400 VALIDATION_ERROR`: amount ≤ 0 or missing, currency other than MAD, no `Idempotency-Key`, card not prepaid, source not a current account
+  - `401 UNAUTHENTICATED`: no `X-User-Id`
+  - `403 FORBIDDEN`: the card or the source account is not the caller's
+  - `404 NOT_FOUND`: unknown card or source account
+  - `409 IDEMPOTENCY_CONFLICT`: same key with another top-up (card, source account, amount or currency)
+  - `422 INSUFFICIENT_FUNDS`: not enough available money on the source account
+  - `422 MAX_BALANCE_EXCEEDED`: prepaid balance above the `maxBalanceMinor` of the card, or `maxBalanceMinor` not known
+  - `422 ACCOUNT_CLOSED`: source or prepaid account closed
+- **Notes:**
+  - Done in CFL-121 (contract `topUpPrepaid`). Both accounts locked, in one transaction: source − amount, prepaid + amount, one `topups` row, two ledger lines (`TOPUP_DEBIT` and `TOPUP`).
+  - Emits `card.operation.recorded` (`TOPUP`, `CREDITEE`), so the card history (`GET /api/cardholders/{holderId}/operations`) shows a "Recharge".
+  - **Needs `maxBalanceMinor` in `card.status.changed`** (card-service, P6, CFL-120): without it the limit of the identification level is unknown and the top-up is refused.
 
 ### ISS-04 — POST /api/issuer/accounts/{accountId}/deposits
 

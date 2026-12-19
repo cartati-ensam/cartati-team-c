@@ -7,10 +7,11 @@ package com.cartati.issuer.authorization.domain;
  *   <li>DEBIT: an approved payment (operation_id = transactionId). Written when the money is reserved.</li>
  *   <li>REVERSAL: the payment is cancelled (operation_id = transactionId).</li>
  *   <li>REFUND: money given back by a merchant (operation_id = refundId).</li>
- *   <li>TOPUP: money added to a prepaid card (operation_id = topups.id).</li>
+ *   <li>TOPUP: money added to a prepaid card (operation_id = topups.id, CFL-121).</li>
+ *   <li>TOPUP_DEBIT: the same money taken from the current account (same operation_id). Not in the clearing file.</li>
  *   <li>DEPOSIT: cash brought to the counter (operation_id = deposits.id, CFL-156). Not in the clearing file.</li>
  * </ul>
  */
 public enum LedgerEntryType {
-    DEBIT, REVERSAL, REFUND, TOPUP, DEPOSIT
+    DEBIT, REVERSAL, REFUND, TOPUP, TOPUP_DEBIT, DEPOSIT
 }

@@ -10,11 +10,13 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.cartati.issuer.authorization.domain.Account;
 import com.cartati.issuer.authorization.domain.Authorization;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
 import com.cartati.issuer.authorization.domain.CardSnapshot;
 import com.cartati.issuer.authorization.domain.OutboxEvent;
 import com.cartati.issuer.authorization.domain.RefusalCode;
+import com.cartati.issuer.authorization.domain.Topup;
 import com.cartati.issuer.authorization.repository.AccountRepository;
 import com.cartati.issuer.authorization.repository.CardSnapshotRepository;
 import com.cartati.issuer.authorization.repository.OutboxEventRepository;
@@ -88,22 +90,39 @@ public class CardOperationPublisher {
         record(CardOperationRecordedEvent.REVERSAL, authorization, availableAfter(authorization));
     }
 
+    /**
+     * A prepaid card was credited (CFL-121): TOPUP / CREDITEE, operationId = topupId, no transaction nor merchant.
+     *
+     * @param prepaid the credited account, still locked by the transaction of the top-up
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void cardToppedUp(Topup topup, Account prepaid) {
+        save(new CardOperationRecordedEvent(
+                UUID.randomUUID(), CardOperationRecordedEvent.TYPE, CardOperationRecordedEvent.SCHEMA_VERSION,
+                topup.getCreatedAt(), topup.getId(), null, CardOperationRecordedEvent.TOPUP, topup.getCardId(),
+                CardOperationRecordedEvent.CREDITEE, null, topup.amount().amountMinor(),
+                topup.amount().currencyCode(), null, prepaid.available().amountMinor()));
+    }
+
     private void record(String type, Authorization authorization, Long balanceAfterMinor) {
         AuthorizationStatus status = authorization.getStatus();
-        Instant now = clock.instant();
         RefusalCode refusalCode = status == AuthorizationStatus.REFUSEE ? authorization.getRefusalCode() : null;
-        CardOperationRecordedEvent event = new CardOperationRecordedEvent(
+        save(new CardOperationRecordedEvent(
                 UUID.randomUUID(), CardOperationRecordedEvent.TYPE, CardOperationRecordedEvent.SCHEMA_VERSION,
                 authorization.getUpdatedAt(),
                 authorization.getTransactionId(),      // operationId = transactionId for AUTHORIZATION and REVERSAL
                 authorization.getTransactionId(),
                 type,
-                authorization.getCardId(), status, refusalCode,
+                authorization.getCardId(), status.name(), refusalCode,
                 authorization.getAmountCents(), authorization.getCurrency(), authorization.getMerchantId(),
-                balanceAfterMinor);
+                balanceAfterMinor));
+    }
+
+    private void save(CardOperationRecordedEvent event) {
+        Instant now = clock.instant();
         outbox.save(new OutboxEvent(event.eventId(), event.eventType(), toJson(event), now));
-        log.info("Événement {} ajouté à l'outbox : type={} status={} eventId={}", event.eventType(), type, status,
-                event.eventId());
+        log.info("Événement {} ajouté à l'outbox : type={} status={} eventId={}", event.eventType(), event.type(),
+                event.status(), event.eventId());
     }
 
     /**
