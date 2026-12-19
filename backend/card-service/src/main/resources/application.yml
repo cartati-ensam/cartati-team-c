@@ -53,6 +53,10 @@ cartati:
       min-monthly-minor: 10000            # 100 MAD/month
       max-daily-minor: 5000000            # 50 000 MAD/day: highest limit a holder can set
       max-monthly-minor: 20000000         # 200 000 MAD/month
+    prepaid:                              # reloadable prepaid cards (CFL-120), cents
+      bin: ${CARD_PREPAID_BIN:497011}     # own range: the switch routes it to our issuer (CFL-125)
+      anonymous-max-balance-minor: 200000 # 2 000 MAD: holder not identified
+      verified-max-balance-minor: 2000000 # 20 000 MAD: identity checked by the agent
     virtual:                              # temporary virtual cards (CFL-126)
       bin: ${CARD_VIRTUAL_BIN:497012}     # own range: the switch routes it to our issuer (CFL-125)
       max-validity-hours: 24              # "quelques heures" (cahier §4)

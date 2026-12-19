@@ -25,6 +25,7 @@ import com.cartati.card.dto.StatusChangeRequest;
 import com.cartati.card.dto.UpdateLimitsRequest;
 import com.cartati.card.dto.VirtualCardResponse;
 import com.cartati.card.exception.VirtualCardRefusedException;
+import com.cartati.card.service.CallerIdentity;
 import com.cartati.card.service.CardControlService;
 import com.cartati.card.service.CardService;
 import com.cartati.card.service.VirtualCardService;
@@ -50,13 +51,18 @@ public class CardController {
         this.limitsProperties = limitsProperties;
     }
 
-    /** Issues a card. The only response that contains the full number and the CVV: no cache anywhere. */
+    /**
+     * Issues a CLASSIC or PREPAID card (CFL-120). The only response that can contain the full number and the CVV:
+     * no cache anywhere. Issued by an AGENT or ADMIN (X-User-Roles): masked card only, staff never sees them.
+     */
     @PostMapping
-    public ResponseEntity<IssuedCardResponse> issue(@Valid @RequestBody IssueCardRequest request) {
-        IssuedCardResponse issued = cards.issue(request.holderId(), request.accountId());
+    public ResponseEntity<IssuedCardResponse> issue(@Valid @RequestBody IssueCardRequest request,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        IssuedCardResponse issued = cards.issue(request);
+        boolean staff = new CallerIdentity(null, Caller.roles(roles)).isStaff();
         return ResponseEntity.created(URI.create("/api/cards/" + issued.card().id()))
                 .cacheControl(CacheControl.noStore())
-                .body(issued);
+                .body(staff ? issued.withoutSecrets() : issued);
     }
 
     /**

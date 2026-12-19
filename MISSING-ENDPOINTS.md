@@ -14,11 +14,10 @@ Owners follow the current architecture (ADR-0004: 8 services):
 - `fraud-service`: module `token` (P4 Safia)
 - `user-service`: P7 Mouad
 
-All amounts are integer minor units (`amountMinor`, MAD cents). All errors are RFC 7807 `Problem` with a `code` from `contracts/common/common.yaml` (`ErrorCode`). One bank only (BIN 497010; virtual cards 497012).
+All amounts are integer minor units (`amountMinor`, MAD cents). All errors are RFC 7807 `Problem` with a `code` from `contracts/common/common.yaml` (`ErrorCode`). One bank only (BIN 497010; prepaid cards 497011; virtual cards 497012).
 
 | id | endpoint | team | service | owner | screens |
 |---|---|---|---|---|---|
-| CRD-04 | `POST /api/cards` with `productType` + limits, no PAN/CVV for an agent | C | card-service | P6 Soufiane | G-03, G-05 |
 | CRD-06 | `POST` / `DELETE /api/cards/{cardId}/wallet` | C | card-service | P6 Soufiane | C-03, C-11 |
 | ISS-01 | `POST /api/issuer/accounts` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
 | ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
@@ -42,7 +41,7 @@ Endpoints already wired (they exist today):
 - `GET /api/cards/{cardId}/limits` (with `bounds` since CFL-155), `PUT /api/cards/{cardId}/limits` (card-service; outside the bounds: `400 VALIDATION_ERROR`)
 - `GET /api/cardholders?q=&page=&size=` and `GET /api/cardholders/stats` (card-service, CFL-155: agent search and counters, AGENT or ADMIN; the status filter is applied on the page until USR-04)
 - `GET /api/cardholders/{holderId}/operations`, `GET /api/operations/{operationId}?type=` (card-service, CFL-77: history fed by `card.operation.recorded`, owner only)
-- `POST /api/cards` (card-service, today only `{holderId, accountId}`: see CRD-04)
+- `POST /api/cards` (card-service, CFL-120: `productType` CLASSIC or PREPAID, `kycLevel`, starting limits, no PAN/CVV for an AGENT or ADMIN; see the CRD-04 section below)
 - `POST /api/cards/virtual` (card-service, CFL-126: backend done, the app screen C-08/C-09 follows in CFL-127; see the CRD-03 section below for the real request and response)
 
 ---
@@ -80,23 +79,25 @@ Endpoints already wired (they exist today):
   - The app keeps the PAN and CVV in memory only and wipes them after 60 s.
   - The rules are applied during a payment by CFL-128 (`VIRTUAL_*` results of the card check).
 
-### CRD-04 — POST /api/cards with productType + limits
+### CRD-04 — POST /api/cards with productType + limits (backend done in CFL-120)
 
 - **Screens:** G-03 (new client: issue the first card), G-05 (issue a card from the client file)
 - **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** The agent picks the product (classic or prepaid) and the starting limits. Today the endpoint only takes `{holderId, accountId}`.
+- **Purpose:** The agent picks the product (classic or prepaid), the identification level of a prepaid card and the starting limits.
+- **Order for a prepaid card:** first create the PREPAID account at the issuer (`POST /api/issuer/accounts`, type `PREPAID`, P5 Btissam), then issue the card with that `accountId`.
 - **Request:**
   ```json
-  { "holderId": "…", "accountId": "…", "productType": "CLASSIC|PREPAID", "dailyLimitMinor": 500000, "monthlyLimitMinor": 2000000 }
+  { "holderId": "…", "accountId": "…", "productType": "PREPAID", "kycLevel": "VERIFIED", "dailyLimitMinor": 500000, "monthlyLimitMinor": 2000000 }
   ```
-- **Response:** `201 CardResponse` with the **masked PAN only**:
-  ```json
-  { "id": "…", "productType": "CLASSIC", "maskedPan": "497010******1234", "expiry": "2029-12", "status": "ACTIVE" }
-  ```
+  - `productType`: `CLASSIC` (default when absent) or `PREPAID`. `VIRTUAL` → `400` (use CRD-03).
+  - `kycLevel`: `ANONYMOUS` or `VERIFIED`, required for `PREPAID`, refused for `CLASSIC`. Maximum balance: 2 000 MAD (anonymous), 20 000 MAD (verified), sent to issuer-service as `maxBalanceMinor` in `card.status.changed`.
+  - `dailyLimitMinor`, `monthlyLimitMinor`: optional, within the bounds of `GET /api/cards/{cardId}/limits`; default limits otherwise.
+- **Response:** `201` `{ "card": CardResponse }` with the **masked PAN only** when the caller is AGENT or ADMIN (`X-User-Roles`). Without a staff role the response also carries `pan` and `cvv` (unchanged).
   Errors:
-  - `422 VALIDATION_ERROR`: limits outside the bounds of `GET /api/cards/{cardId}/limits` (`400 VALIDATION_ERROR`, CFL-155)
-  - `404 NOT_FOUND`: unknown holder or account
-- **Notes:** **Security:** today `POST /api/cards` returns the full PAN and the CVV to the agent. An agent must never see them. Return the masked PAN only (the CVV is sent to the client by another channel, or not at all in this project).
+  - `400 VALIDATION_ERROR`: limits outside the bounds, `kycLevel` missing or not allowed, `VIRTUAL` product
+  - `400 LIMITS_INVALID`: daily limit above the monthly one
+  - `404 CARDHOLDER_NOT_FOUND`: unknown holder (card-service cannot check the account: it lives in issuer-service)
+- **Notes:** PREPAID cards use BIN 497011 (routed by the switch, CFL-125).
 
 ### CRD-06 — POST / DELETE /api/cards/{cardId}/wallet
 

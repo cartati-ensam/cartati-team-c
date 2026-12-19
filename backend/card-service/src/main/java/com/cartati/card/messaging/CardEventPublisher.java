@@ -11,7 +11,10 @@ import org.springframework.transaction.annotation.Transactional;
 import com.cartati.card.domain.Card;
 import com.cartati.card.domain.CardLimits;
 import com.cartati.card.domain.OutboxEvent;
+import com.cartati.card.domain.PrepaidCard;
+import com.cartati.card.domain.ProductType;
 import com.cartati.card.repository.OutboxEventRepository;
+import com.cartati.card.repository.PrepaidCardRepository;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -27,11 +30,14 @@ public class CardEventPublisher {
     public static final String CARDS_EXCHANGE = "cards";
 
     private final OutboxEventRepository outbox;
+    private final PrepaidCardRepository prepaidCards;
     private final ObjectMapper json;
     private final Clock clock;
 
-    public CardEventPublisher(OutboxEventRepository outbox, ObjectMapper json, Clock clock) {
+    public CardEventPublisher(OutboxEventRepository outbox, PrepaidCardRepository prepaidCards, ObjectMapper json,
+                              Clock clock) {
         this.outbox = outbox;
+        this.prepaidCards = prepaidCards;
         this.json = json;
         this.clock = clock;
     }
@@ -47,8 +53,20 @@ public class CardEventPublisher {
         CardStatusChangedEvent event = new CardStatusChangedEvent(
                 UUID.randomUUID(), CardStatusChangedEvent.TYPE, CardStatusChangedEvent.SCHEMA_VERSION, now,
                 card.getId(), card.getVersion(), card.getAccountId(), card.getProductType(), card.getStatus(),
-                reason, limits.getDailyLimitMinor(), limits.getMonthlyLimitMinor(), null);
+                reason, limits.getDailyLimitMinor(), limits.getMonthlyLimitMinor(), maxBalanceMinor(card));
         outbox.save(new OutboxEvent(event.eventId(), event.eventType(), toJson(event), now));
+    }
+
+    /**
+     * PREPAID card (CFL-120): its maximum balance, in EVERY event (the event is always the card's full state),
+     * so issuer-service can refuse a top-up above it. Null, so absent from the message, for the other cards.
+     */
+    private Long maxBalanceMinor(Card card) {
+        if (card.getProductType() != ProductType.PREPAID) {
+            return null;
+        }
+        return prepaidCards.findById(card.getId()).map(PrepaidCard::getMaxBalanceMinor)
+                .orElseThrow(() -> new IllegalStateException("prepaid card without prepaid_cards row " + card.getId()));
     }
 
     private String toJson(CardStatusChangedEvent event) {
