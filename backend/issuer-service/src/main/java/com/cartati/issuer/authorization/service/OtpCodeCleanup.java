@@ -32,7 +32,7 @@ public class OtpCodeCleanup {
         this.clock = clock;
     }
 
-    @Scheduled(fixedDelayString = "${cartati.otp-cleanup.every:60s}")
+    @Scheduled(fixedDelayString = "${cartati.otp-cleanup.every:PT60S}")
     public void forgetExpiredCodes() {
         Integer wiped = transaction.execute(status -> challenges.forgetExpiredCodes(clock.instant()));
         if (wiped != null && wiped > 0) {

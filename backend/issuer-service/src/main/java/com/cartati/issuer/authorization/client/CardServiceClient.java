@@ -45,7 +45,8 @@ public class CardServiceClient {
                     .body(request)
                     .retrieve()
                     .body(CardVerificationResponse.class);
-        } catch (RestClientException e) {
+        } catch (RestClientException | IllegalStateException e) {
+            // IllegalStateException: the load balancer found no card-service in Eureka (both just started, or it is down)
             // only the kind of failure: an exception message could quote the request
             log.warn("Vérification de carte impossible ({}) après {} ms", e.getClass().getSimpleName(), elapsedMs(start));
             throw new CardServiceUnavailableException(e.getClass().getSimpleName());
