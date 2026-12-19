@@ -14,11 +14,10 @@ Owners follow the current architecture (ADR-0004: 8 services):
 - `fraud-service`: module `token` (P4 Safia)
 - `user-service`: P7 Mouad
 
-All amounts are integer minor units (`amountMinor`, MAD cents). All errors are RFC 7807 `Problem` with a `code` from `contracts/common/common.yaml` (`ErrorCode`). One bank only (BIN 497010).
+All amounts are integer minor units (`amountMinor`, MAD cents). All errors are RFC 7807 `Problem` with a `code` from `contracts/common/common.yaml` (`ErrorCode`). One bank only (BIN 497010; virtual cards 497012).
 
 | id | endpoint | team | service | owner | screens |
 |---|---|---|---|---|---|
-| CRD-03 | `POST /api/cards/virtual` | C | card-service | P6 Soufiane | C-08, C-09 |
 | CRD-04 | `POST /api/cards` with `productType` + limits, no PAN/CVV for an agent | C | card-service | P6 Soufiane | G-03, G-05 |
 | CRD-06 | `POST` / `DELETE /api/cards/{cardId}/wallet` | C | card-service | P6 Soufiane | C-03, C-11 |
 | ISS-01 | `POST /api/issuer/accounts` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
@@ -44,29 +43,42 @@ Endpoints already wired (they exist today):
 - `GET /api/cardholders?q=&page=&size=` and `GET /api/cardholders/stats` (card-service, CFL-155: agent search and counters, AGENT or ADMIN; the status filter is applied on the page until USR-04)
 - `GET /api/cardholders/{holderId}/operations`, `GET /api/operations/{operationId}?type=` (card-service, CFL-77: history fed by `card.operation.recorded`, owner only)
 - `POST /api/cards` (card-service, today only `{holderId, accountId}`: see CRD-04)
+- `POST /api/cards/virtual` (card-service, CFL-126: backend done, the app screen C-08/C-09 follows in CFL-127; see the CRD-03 section below for the real request and response)
 
 ---
 
-### CRD-03 — POST /api/cards/virtual
+### CRD-03 — POST /api/cards/virtual (backend done in CFL-126, app in CFL-127)
 
 - **Screens:** C-08 (new virtual card stepper), C-09 (one-time reveal of the PAN and CVV, 60 s)
 - **Team / Service / Owner:** Team C / card-service / P6 Soufiane
-- **Purpose:** The client creates a virtual card for online payments, with a validity, a maximum amount and optionally one merchant.
+- **Purpose:** The client creates a temporary virtual card from one of their cards (cahier §4): single use or valid a few hours, a maximum amount, optionally one merchant.
+- **Headers:** `Idempotency-Key: <uuid>` (required: generated once when the form opens, sent again on every retry), `X-User-Id` (and `X-User-Roles`) set by the gateway.
 - **Request:**
   ```json
-  { "holderId": "…", "accountId": "…", "validity": "ONE_SHOT|DAYS_30|MONTHS_12", "maxAmountMinor": 200000, "merchantName": "Jumia" }
+  { "parentCardId": "…", "singleUse": true, "validityHours": 3, "maxAmountMinor": 150000, "merchantId": "MERCHANT-42" }
   ```
-- **Response:** `201` with the full PAN and CVV **once**, then never again:
+  - `validityHours`: 1 to 24. The card is closed automatically (`CLOSED`) once it is over.
+  - `maxAmountMinor`: above 0, at most the parent card's daily limit.
+  - `merchantId`: optional, the merchant id the switch sends (letters, digits, `-`, `_`, 64 max). Absent: usable everywhere.
+  - The holder and the account come from the parent card.
+- **Response:** `201` with the full PAN and CVV **once**:
   ```json
-  { "card": { "id": "…", "productType": "VIRTUAL", "maskedPan": "497010******8841", "expiry": "2027-01", "status": "ACTIVE" }, "pan": "4970101234568841", "cvv": "123" }
+  { "card": { "id": "…", "holderId": "…", "productType": "VIRTUAL", "maskedPan": "497012******8841", "expiryMonth": 12, "expiryYear": 2026, "status": "ACTIVE", "accountId": "…", "createdAt": "…" },
+    "rules": { "parentCardId": "…", "singleUse": true, "maxAmountMinor": 150000, "merchantId": "MERCHANT-42", "validUntil": "2026-12-19T04:00:00Z" },
+    "pan": "4970121234568841", "cvv": "123" }
   ```
+  Same `Idempotency-Key` and same request again: `200`, the same `card` and `rules`, **without** `pan` and `cvv` (show "carte déjà créée").
   Errors:
-  - `422 VALIDATION_ERROR`: amount ≤ 0 or above the account limits
-  - `403 FORBIDDEN`: not the logged-in holder
+  - `400 VALIDATION_ERROR`: missing or invalid `Idempotency-Key`, validity outside 1–24 h, amount ≤ 0 or above the daily limit, bad `merchantId`, parent card is itself virtual
+  - `401 UNAUTHENTICATED`: no `X-User-Id`
+  - `403 FORBIDDEN`: not the holder of the parent card (AGENT and ADMIN may)
+  - `404 CARD_NOT_FOUND`: unknown parent card
+  - `409 CARD_NOT_ACTIVE`: parent card blocked, opposed, closed or expired
+  - `409 IDEMPOTENCY_KEY_REUSED`: same key, different request
 - **Notes:**
-  - PAN with BIN 497010 and a valid Luhn digit. The PAN is stored encrypted, the CVV only as `cvv_hmac`.
-  - Never log the PAN or the CVV. The app keeps them in memory only and wipes them after 60 s.
-  - Must use an idempotency key (`Idempotency-Key` header) so a double tap does not create two cards.
+  - PAN on BIN 497012 with a valid Luhn digit, stored encrypted; the CVV only as `cvv_hmac`. Never logged.
+  - The app keeps the PAN and CVV in memory only and wipes them after 60 s.
+  - The rules are applied during a payment by CFL-128 (`VIRTUAL_*` results of the card check).
 
 ### CRD-04 — POST /api/cards with productType + limits
 

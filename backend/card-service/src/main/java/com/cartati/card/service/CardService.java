@@ -33,7 +33,6 @@ import com.cartati.card.repository.CardStatusHistoryRepository;
 public class CardService {
 
     private static final Logger log = LoggerFactory.getLogger(CardService.class);
-    private static final int MAX_NUMBER_ATTEMPTS = 5;
     static final String SYSTEM_ACTOR = "SYSTEM";   // issuance: the first history row (null -> ACTIVE)
 
     private final CardRepository cards;
@@ -41,6 +40,7 @@ public class CardService {
     private final CardStatusHistoryRepository history;
     private final CardLimitsRepository limits;
     private final CardNumberGenerator generator;
+    private final PanAllocator panAllocator;
     private final CardCrypto crypto;
     private final CardProperties properties;
     private final LimitsProperties limitsProperties;
@@ -50,14 +50,15 @@ public class CardService {
 
     @SuppressWarnings("java:S107")
     public CardService(CardRepository cards, CardHolderRepository holders, CardStatusHistoryRepository history,
-                       CardLimitsRepository limits, CardNumberGenerator generator, CardCrypto crypto,
-                       CardProperties properties, LimitsProperties limitsProperties, CardEventPublisher events,
-                       AccessPolicy access, Clock clock) {
+                       CardLimitsRepository limits, CardNumberGenerator generator, PanAllocator panAllocator,
+                       CardCrypto crypto, CardProperties properties, LimitsProperties limitsProperties,
+                       CardEventPublisher events, AccessPolicy access, Clock clock) {
         this.cards = cards;
         this.holders = holders;
         this.history = history;
         this.limits = limits;
         this.generator = generator;
+        this.panAllocator = panAllocator;
         this.crypto = crypto;
         this.properties = properties;
         this.limitsProperties = limitsProperties;
@@ -76,7 +77,7 @@ public class CardService {
         if (!holders.existsById(holderId)) {
             throw new CardHolderNotFoundException(holderId);
         }
-        String pan = newUniquePan();
+        String pan = panAllocator.newUniquePan(properties.bin());
         String cvv = generator.generateCvv();
         YearMonth expiry = YearMonth.now(clock.withZone(ZoneOffset.UTC)).plusYears(properties.validityYears());
 
@@ -106,16 +107,5 @@ public class CardService {
         CardHolder holder = holders.findById(holderId).orElseThrow(() -> new CardHolderNotFoundException(holderId));
         access.checkHolder(holder, caller);
         return cards.findByHolderIdOrderByCreatedAtDesc(holderId);
-    }
-
-    /** A random number can collide with an existing card: try again (pan_hash is UNIQUE anyway). */
-    private String newUniquePan() {
-        for (int attempt = 0; attempt < MAX_NUMBER_ATTEMPTS; attempt++) {
-            String pan = generator.generatePan(properties.bin());
-            if (!cards.existsByPanHash(crypto.panHash(pan))) {
-                return pan;
-            }
-        }
-        throw new IllegalStateException("could not generate a free card number");
     }
 }
