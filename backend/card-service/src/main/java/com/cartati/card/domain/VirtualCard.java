@@ -18,7 +18,7 @@ import jakarta.persistence.Table;
  *   <li>optionally, one merchant only.</li>
  * </ul>
  * The card itself (number, CVV, status) is a normal row of {@code cards} with product type VIRTUAL.
- * CFL-128 applies these rules in the card check.
+ * CFL-128 applies these rules in the card check ({@link #check}).
  */
 @Entity
 @Table(name = "virtual_cards")
@@ -48,6 +48,9 @@ public class VirtualCard {
 
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    @Column(name = "used_at", insertable = false, updatable = false)
+    private Instant usedAt;   // first accepted payment (CFL-128), written by CardOperationService only
 
     protected VirtualCard() {
         // for JPA
@@ -106,5 +109,30 @@ public class VirtualCard {
 
     public Instant getCreatedAt() {
         return createdAt;
+    }
+
+    public Instant getUsedAt() {
+        return usedAt;
+    }
+
+    /** The virtual-card rules of the card check (CFL-128), in the contract's order; null if all pass. */
+    public CardCheckResult check(long amountMinor, String requestMerchantId, Instant now) {
+        if (!now.isBefore(validUntil)) {
+            return CardCheckResult.VIRTUAL_EXPIRED;
+        }
+        if (singleUse && usedAt != null) {
+            return CardCheckResult.VIRTUAL_ALREADY_USED;
+        }
+        if (amountMinor > maxAmountMinor) {
+            return CardCheckResult.VIRTUAL_AMOUNT_EXCEEDED;
+        }
+        if (merchantId != null && !merchantId.equals(requestMerchantId)) {   // no merchantId sent: refused too
+            return CardCheckResult.VIRTUAL_WRONG_MERCHANT;
+        }
+        return null;
+    }
+
+    public boolean isExpiredAt(Instant now) {
+        return !now.isBefore(validUntil);
     }
 }

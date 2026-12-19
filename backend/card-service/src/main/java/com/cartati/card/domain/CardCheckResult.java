@@ -14,7 +14,7 @@ public enum CardCheckResult {
     EXPIRED,
     EXPIRY_MISMATCH,
     CVV_MISMATCH,
-    // virtual-card rules: checked from CFL-128 (Sprint 2), once virtual cards can be issued
+    // virtual-card rules (CFL-128): only for a VIRTUAL card, after the checks above
     VIRTUAL_EXPIRED,
     VIRTUAL_ALREADY_USED,
     VIRTUAL_AMOUNT_EXCEEDED,

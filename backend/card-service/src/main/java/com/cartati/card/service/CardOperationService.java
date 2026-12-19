@@ -48,6 +48,8 @@ import com.cartati.card.repository.CardTransactionRepository;
  * card_transactions, both with "ON CONFLICT DO NOTHING", in ONE transaction. A message delivered twice, or
  * the same operation sent again under a new eventId, leaves exactly one line.
  *
+ * <p>Virtual cards (CFL-128): an accepted authorization also marks the virtual card as used (used_at).
+ *
  * <p>Reading: a cardholder sees only their own history; an AGENT or ADMIN sees any (CFL-155, {@link AccessPolicy}).
  * The caller comes from X-User-Id and X-User-Roles, set by the gateway from the JWT.
  */
@@ -105,9 +107,26 @@ public class CardOperationService {
                 event.operationId(), event.type().name(), event.transactionId(), event.cardId(),
                 event.amountMinor(), event.currency(), event.status().name(), event.refusalCode(),
                 event.merchantId(), event.balanceAfterMinor(), Timestamp.from(event.occurredAt()));
+        markVirtualCardUsed(event);
         log.info("Opération {} {} {} enregistrée sur la carte {} (eventId={}, nouvelle={})", event.type(),
                 event.status(), event.operationId(), event.cardId(), event.eventId(), inserted == 1);
         return inserted == 1;
+    }
+
+    /**
+     * CFL-128: the first accepted payment of a virtual card sets virtual_cards.used_at (in the same transaction
+     * as the history line). A single-use card then answers VIRTUAL_ALREADY_USED. "used_at IS NULL" keeps the
+     * first date; on a non-virtual card the UPDATE matches no row. Never reset by a reversal or a refund.
+     */
+    private void markVirtualCardUsed(CardOperationRecordedEvent event) {
+        if (event.type() != OperationType.AUTHORIZATION || event.status() != OperationStatus.AUTORISEE) {
+            return;
+        }
+        int marked = jdbc.update("UPDATE virtual_cards SET used_at = ? WHERE card_id = ? AND used_at IS NULL",
+                Timestamp.from(event.occurredAt()), event.cardId());
+        if (marked == 1) {
+            log.info("Carte virtuelle {} utilisée (transactionId={})", event.cardId(), event.transactionId());
+        }
     }
 
     private static void validate(CardOperationRecordedEvent e) {
