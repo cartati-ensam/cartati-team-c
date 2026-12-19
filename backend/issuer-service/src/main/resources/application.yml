@@ -34,7 +34,7 @@ spring:
     publisher-confirm-type: simple   # the outbox marks an event sent only once RabbitMQ confirmed it (CFL-158)
     listener:
       simple:
-        # Consumer of card.status.changed: 3 attempts, then the message is rejected without requeue and
+        # Every consumer: 3 attempts, then the message is rejected without requeue and
         # goes to the dead-letter queue (contracts/events/README.md). Never lost silently.
         # An invalid message is not retried at all (RabbitConfig): it goes to the dead-letter queue at once.
         default-requeue-rejected: false
@@ -55,6 +55,12 @@ cartati:
     connect-timeout: 200ms
     read-timeout: 500ms                            # x-card-check-response-budget-ms
     load-balanced: true
+  # Download of the clearing file, module reconciliation (CFL-116). See SwitchServiceProperties.
+  switch-service:
+    url: ${SWITCH_SERVICE_URL:http://switch-service}   # Eureka name (lb://switch-service)
+    connect-timeout: 2s
+    read-timeout: 30s                              # evening batch: nobody is waiting
+    load-balanced: true
   # An authorization is answered in under 2 s (ADR-0002, CFL-89). See ResponseTimeProperties.
   response-time:
     budget: 2s                     # slower: a WARN in the logs
@@ -69,7 +75,8 @@ cartati:
   otp-cleanup:
     enabled: true
     every: 60s
-  # RabbitMQ consumers (CFL-157): card.status.changed fills card_snapshots (the limits of the cards).
+  # RabbitMQ consumers: card.status.changed fills card_snapshots (the limits of the cards, CFL-157),
+  # clearing.file.ready starts the reconciliation of the day (CFL-116).
   consumers:
     enabled: true
   # Producer (CFL-158): OutboxRelay sends outbox_events (card.operation.recorded) to RabbitMQ.

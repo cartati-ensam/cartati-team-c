@@ -37,7 +37,6 @@ class ModuleBoundariesTest {
                         "..issuer.authorization.client..",
                         "..issuer.authorization.messaging..")
                 .because("a module reads another one through its service package only")
-                .allowEmptyShould(true)   // the reconciliation module has no code yet
                 .check(CLASSES);
     }
 

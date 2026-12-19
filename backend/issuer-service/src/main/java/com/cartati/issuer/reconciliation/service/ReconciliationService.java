@@ -1,0 +1,140 @@
+package com.cartati.issuer.reconciliation.service;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionTemplate;
+
+import com.cartati.issuer.authorization.service.IssuerOperationService;
+import com.cartati.issuer.authorization.service.IssuerOperationService.IssuerOperation;
+import com.cartati.issuer.reconciliation.client.ClearingFileClient;
+import com.cartati.issuer.reconciliation.domain.RecordType;
+import com.cartati.issuer.reconciliation.dto.ClearingFile;
+import com.cartati.issuer.reconciliation.dto.ClearingLine;
+import com.cartati.issuer.reconciliation.exception.InvalidClearingFileException;
+import com.cartati.issuer.reconciliation.messaging.ClearingFileReadyEvent;
+import com.cartati.issuer.reconciliation.repository.ReconciliationRepository;
+import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.MatchCounts;
+import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.OperationRow;
+
+/**
+ * The evening batch (CFL-116): the clearing file of a day against the issuer's own operations.
+ *
+ * <pre>
+ *   1. day already COMPLETED          -> nothing to do (the event may be published again)
+ *   2. download and check the file    -> outside any transaction: no database connection held meanwhile
+ *   3. ONE transaction: take the run, store both sides, compare, COMPLETED
+ * </pre>
+ *
+ * Can be run again safely: step 3 is all or nothing, so a failure leaves only a FAILED run without any line,
+ * and the next delivery of the event starts it again. The counts say how many operations differ; the detail
+ * of each difference (table discrepancies) comes with CFL-117.
+ */
+@Service
+public class ReconciliationService {
+
+    private static final Logger log = LoggerFactory.getLogger(ReconciliationService.class);
+    private static final Pattern SCHEMA_VERSION = Pattern.compile("1\\.[0-9]+");
+
+    public enum Outcome {
+        COMPLETED,
+        /** This day was reconciled before: nothing changed. */
+        ALREADY_RECONCILED
+    }
+
+    private final ClearingFileClient client;
+    private final ClearingFileReader reader;
+    private final IssuerOperationService issuerOperations;
+    private final ReconciliationRepository runs;
+    private final TransactionTemplate transaction;
+
+    public ReconciliationService(ClearingFileClient client, ClearingFileReader reader,
+                                 IssuerOperationService issuerOperations, ReconciliationRepository runs,
+                                 TransactionTemplate transaction) {
+        this.client = client;
+        this.reader = reader;
+        this.issuerOperations = issuerOperations;
+        this.runs = runs;
+        this.transaction = transaction;
+    }
+
+    public Outcome reconcile(ClearingFileReadyEvent event) {
+        check(event);
+        LocalDate day = event.businessDate();
+        if (runs.isCompleted(day)) {
+            runs.recordEvent(event.eventId());
+            return Outcome.ALREADY_RECONCILED;
+        }
+        try {
+            ClearingFile file = reader.read(client.download(event.downloadPath()), event);
+            return transaction.execute(status -> runBatch(event, file));
+        } catch (RuntimeException e) {
+            markFailed(day, e);
+            throw e;
+        }
+    }
+
+    private Outcome runBatch(ClearingFileReadyEvent event, ClearingFile file) {
+        runs.recordEvent(event.eventId());
+        Optional<UUID> run = runs.takeRun(file.businessDate());
+        if (run.isEmpty()) {
+            return Outcome.ALREADY_RECONCILED;   // completed by another delivery in the meantime
+        }
+        UUID runId = run.get();
+        List<UUID> operationIds = file.transactions().stream().map(ClearingLine::operationId).toList();
+
+        runs.saveClearingRecords(runId, file.transactions().stream()
+                .map(line -> new OperationRow(line.transactionId(), line.operationId(), line.type(), line.amountMinor()))
+                .toList());
+        runs.saveIssuerRecords(runId, issuerOperations.findByDayOrOperationIds(file.businessDate(), operationIds)
+                .stream().map(ReconciliationService::toRow).toList());
+
+        MatchCounts counts = runs.match(runId);
+        runs.complete(runId, counts);
+        log.info("Réconciliation {} : {} opérations concordantes, {} en écart",
+                file.fileId(), counts.matched(), counts.mismatched());
+        return Outcome.COMPLETED;
+    }
+
+    /** The issuer's words translated into those of the clearing file. */
+    private static OperationRow toRow(IssuerOperation operation) {
+        RecordType type = switch (operation.kind()) {
+            case PAYMENT -> RecordType.CAPTURE;
+            case REFUND -> RecordType.REFUND;
+        };
+        return new OperationRow(operation.transactionId(), operation.operationId(), type, operation.amountMinor());
+    }
+
+    private void markFailed(LocalDate day, RuntimeException cause) {
+        log.warn("Réconciliation du {} en échec : {}", day, cause.getClass().getSimpleName());
+        try {
+            runs.fail(day);
+        } catch (RuntimeException e) {
+            cause.addSuppressed(e);   // the database may be the problem: keep the first cause
+        }
+    }
+
+    /** What the batch needs from the event. Its totals, currency and hash are checked with the file. */
+    private static void check(ClearingFileReadyEvent event) {
+        require(event != null, "empty message");
+        require(event.eventId() != null, "eventId missing");
+        require(ClearingFileReadyEvent.TYPE.equals(event.eventType()), "eventType is not " + ClearingFileReadyEvent.TYPE);
+        require(event.schemaVersion() != null && SCHEMA_VERSION.matcher(event.schemaVersion()).matches(),
+                "schemaVersion is not 1.x");
+        require(event.businessDate() != null, "businessDate missing");
+        require(("/api/clearing/files/" + event.businessDate()).equals(event.downloadPath()),
+                "downloadPath is not the one of businessDate");
+    }
+
+    private static void require(boolean rule, String reason) {
+        if (!rule) {
+            throw new InvalidClearingFileException("event: " + reason);
+        }
+    }
+}
