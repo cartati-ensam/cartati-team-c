@@ -25,7 +25,8 @@ export interface Card {
   singleUse?: boolean;
   used?: boolean;
   maxAmountMinor?: number;
-  merchantName?: string;
+  /** VIRTUAL locked to one merchant: the merchant code (merchantId), absent when the card works everywhere. */
+  merchantId?: string;
   /** PREPAID: balance and identification level (ISS-02). */
   balanceMinor?: number;
   maxBalanceMinor?: number;
@@ -103,9 +104,12 @@ export interface OtpChallenge {
 
 /** C-08: virtual card request (CRD-03). */
 export interface VirtualCardRequest {
+  /** The holder's physical card the virtual card is attached to (it debits the same account). */
+  parentCardId: string;
   validity: 'ONCE' | 'H1' | 'H6' | 'H24';
   maxAmountMinor: number;
-  merchantName?: string;
+  /** Merchant code (card-service pattern [A-Za-z0-9_-]{1,64}): the card is refused anywhere else. */
+  merchantId?: string;
 }
 
 /** C-09: the ONLY time a full PAN and CVV reach the app. */

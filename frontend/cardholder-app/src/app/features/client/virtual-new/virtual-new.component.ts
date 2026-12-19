@@ -1,6 +1,6 @@
 import { Component, Injectable, OnInit, computed, inject, signal } from '@angular/core';
 import { Router, RouterLink } from '@angular/router';
-import { formatAmount, formatAmountMad, parseAmountToMinor } from '../../../core/format';
+import { formatAmount, formatAmountMad, parseAmountToMinor, uuid } from '../../../core/format';
 import { VirtualCardRequest, VirtualCardReveal } from '../../../core/models/bank.model';
 import { ClientApi } from '../../../data/client/client.api';
 import { errorMessage } from '../../../data/missing-endpoint';
@@ -26,11 +26,13 @@ export class RevealHandoff {
 }
 
 type Validity = VirtualCardRequest['validity'];
+/** card-service CreateVirtualCardRequest.merchantId. */
+const MERCHANT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const CLOCK = 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18';
 
 /**
  * C-08 · Créer une carte virtuelle — /cartes/virtuelle/nouvelle.
- * Stepper: validity, max amount, one merchant, summary → C-09. card-service: MISSING-ENDPOINT CRD-03.
+ * Stepper: validity, max amount, one merchant (its code), summary → C-09. card-service POST /api/cards/virtual (CFL-126).
  */
 @Component({
   selector: 'app-virtual-new',
@@ -55,6 +57,17 @@ export class VirtualNewComponent implements OnInit {
   protected readonly merchant = signal('');
   protected readonly creating = signal(false);
   protected readonly error = signal<string | null>(null);
+  /**
+   * One key per card: a retry of the same request reuses it, so a lost answer cannot create a second card.
+   * Other data → a new key (card-service answers 409 IDEMPOTENCY_KEY_REUSED to a key reused for other data).
+   */
+  private idempotencyKey = uuid();
+  private keyFor = '';
+
+  /** The physical card the virtual card hangs off: the first active non-virtual card of the holder. */
+  protected readonly parent = computed(() => this.store.activeCards().find((c) => c.productType !== 'VIRTUAL') ?? null);
+  protected readonly merchantErr = computed(() =>
+    this.one() && !MERCHANT_ID.test(this.merchant().trim()) ? 'Code commerçant : lettres, chiffres, - ou _ (64 max).' : null);
 
   protected readonly validities = computed(() => {
     const at = (h: number) => {
@@ -84,7 +97,7 @@ export class VirtualNewComponent implements OnInit {
   protected readonly canNext = computed(() => {
     switch (this.step()) {
       case 2: return !this.amountErr();
-      case 3: return !this.one() || this.merchant().trim().length > 1;
+      case 3: return !this.merchantErr();
       default: return true;
     }
   });
@@ -115,15 +128,28 @@ export class VirtualNewComponent implements OnInit {
 
   protected create(): void {
     const holder = this.store.holder();
+    const parent = this.parent();
     const max = this.amountMinor();
     if (!holder || !max) {
       return;
     }
+    if (!parent) {
+      this.error.set('Il faut une carte physique active pour créer une carte virtuelle.');
+      return;
+    }
     this.creating.set(true);
     this.error.set(null);
-    this.api.createVirtual(holder.id, { validity: this.validity(), maxAmountMinor: max, merchantName: this.one() ? this.merchant().trim() : undefined }).subscribe({
+    const request: VirtualCardRequest = { parentCardId: parent.id, validity: this.validity(), maxAmountMinor: max,
+      merchantId: this.one() ? this.merchant().trim() : undefined };
+    const fingerprint = JSON.stringify(request);
+    if (fingerprint !== this.keyFor) {
+      this.idempotencyKey = uuid();
+      this.keyFor = fingerprint;
+    }
+    this.api.createVirtual(holder.id, request, this.idempotencyKey).subscribe({
       next: (reveal) => {
         this.creating.set(false);
+        this.keyFor = '';
         this.store.addCard(reveal.card);
         this.handoff.put(reveal);
         void this.router.navigate(['/cartes/virtuelle/revelation'], { replaceUrl: true });

@@ -19,10 +19,7 @@ All amounts are integer minor units (`amountMinor`, MAD cents). All errors are R
 | id | endpoint | team | service | owner | screens |
 |---|---|---|---|---|---|
 | CRD-06 | `POST` / `DELETE /api/cards/{cardId}/wallet` | C | card-service | P6 Soufiane | C-03, C-11 |
-| ISS-01 | `POST /api/issuer/accounts` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
 | ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
-| ISS-03 | `POST /api/issuer/prepaid/{cardId}/topup` | C | issuer-service · authorization | P5 Btissam | C-10 |
-| ISS-04 | `POST /api/issuer/accounts/{accountId}/deposits` | C | issuer-service · authorization | P5 Btissam | G-03, G-04 |
 | ISS-05 | `GET /api/issuer/cards/{cardId}/usage` (spent today / this month) | C | issuer-service · authorization | P5 Btissam | C-03, C-04 |
 | ISS-06 | `GET /api/issuer/otp/pending` | C | issuer-service · authorization | P5 Btissam | C-07 |
 | TOK-01 | `POST /api/tokens` (one-time wallet QR token) | B | fraud-service · token | P4 Safia | C-11b (read by A-06 in merchant-web) |
@@ -41,12 +38,14 @@ Endpoints already wired (they exist today):
 - `GET /api/cards/{cardId}/limits` (with `bounds` since CFL-155), `PUT /api/cards/{cardId}/limits` (card-service; outside the bounds: `400 VALIDATION_ERROR`)
 - `GET /api/cardholders?q=&page=&size=` and `GET /api/cardholders/stats` (card-service, CFL-155: agent search and counters, AGENT or ADMIN; the status filter is applied on the page until USR-04)
 - `GET /api/cardholders/{holderId}/operations`, `GET /api/operations/{operationId}?type=` (card-service, CFL-77: history fed by `card.operation.recorded`, owner only)
-- `POST /api/cards` (card-service, CFL-120: `productType` CLASSIC or PREPAID, `kycLevel`, starting limits, no PAN/CVV for an AGENT or ADMIN; see the CRD-04 section below)
-- `POST /api/cards/virtual` (card-service, CFL-126: backend done, the app screen C-08/C-09 follows in CFL-127; see the CRD-03 section below for the real request and response)
+- `POST /api/cards` (card-service, CFL-120: `productType` CLASSIC or PREPAID, `kycLevel`, starting limits, no PAN/CVV for an AGENT or ADMIN; wired in G-03 and G-05 by CFL-127; see the CRD-04 section below)
+- `POST /api/cards/virtual` (card-service, CFL-126; wired in C-08/C-09 by CFL-127; see the CRD-03 section below)
+- `POST /api/issuer/accounts`, `POST /api/issuer/accounts/{accountId}/deposits` (issuer-service, CFL-75 and CFL-156; wired in G-03 and G-04 by CFL-127; see ISS-01 and ISS-04 below)
+- `POST /api/issuer/prepaid/{cardId}/topup` (issuer-service, CFL-121; wired in C-10 by CFL-127; see ISS-03 below)
 
 ---
 
-### CRD-03 — POST /api/cards/virtual (backend done in CFL-126, app in CFL-127)
+### CRD-03 — POST /api/cards/virtual (done: backend CFL-126, app CFL-127)
 
 - **Screens:** C-08 (new virtual card stepper), C-09 (one-time reveal of the PAN and CVV, 60 s)
 - **Team / Service / Owner:** Team C / card-service / P6 Soufiane
@@ -79,7 +78,7 @@ Endpoints already wired (they exist today):
   - The app keeps the PAN and CVV in memory only and wipes them after 60 s.
   - The rules are applied during a payment by CFL-128 (`VIRTUAL_*` results of the card check).
 
-### CRD-04 — POST /api/cards with productType + limits (backend done in CFL-120)
+### CRD-04 — POST /api/cards with productType + limits (done: backend CFL-120, app CFL-127)
 
 - **Screens:** G-03 (new client: issue the first card), G-05 (issue a card from the client file)
 - **Team / Service / Owner:** Team C / card-service / P6 Soufiane
@@ -97,7 +96,9 @@ Endpoints already wired (they exist today):
   - `400 VALIDATION_ERROR`: limits outside the bounds, `kycLevel` missing or not allowed, `VIRTUAL` product
   - `400 LIMITS_INVALID`: daily limit above the monthly one
   - `404 CARDHOLDER_NOT_FOUND`: unknown holder (card-service cannot check the account: it lives in issuer-service)
-- **Notes:** PREPAID cards use BIN 497011 (routed by the switch, CFL-125).
+- **Notes:**
+  - PREPAID cards use BIN 497011 (routed by the switch, CFL-125).
+  - The app (CFL-127) always sends `VERIFIED` for a prepaid card issued at the agency: the agent has checked the national ID (G-03 asks for it).
 
 ### CRD-06 — POST / DELETE /api/cards/{cardId}/wallet
 
@@ -111,21 +112,22 @@ Endpoints already wired (they exist today):
   - `403 FORBIDDEN`: not the logged-in holder
 - **Notes:** Idempotent: adding a card already in the wallet returns the same 200. Removing it also invalidates its QR tokens (TOK-01).
 
-### ISS-01 — POST /api/issuer/accounts
+### ISS-01 — POST /api/issuer/accounts (done: backend CFL-75, app CFL-127)
 
 - **Screens:** G-03 (new client: open the account), G-04 (open another account)
 - **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam
 - **Purpose:** Open a bank account for a cardholder. Balances live in issuer-service, so the account is created there.
-- **Request:**
+- **Request:** with an `Idempotency-Key` header (required, 64 characters at most; the app sends a UUID)
   ```json
-  { "holderId": "…", "type": "CHECKING|PREPAID" }
+  { "ownerUserId": "…", "type": "CHECKING|PREPAID", "currency": "MAD" }
   ```
+  `ownerUserId` is the person (`users.id`, the same as `card_holders.user_id`), not the cardholder id.
 - **Response:** `201 AccountResponse`:
   ```json
-  { "id": "…", "type": "CHECKING", "balanceMinor": 0, "holdMinor": 0, "availableMinor": 0, "currency": "MAD" }
+  { "id": "…", "type": "CHECKING", "status": "OPEN", "balanceMinor": 0, "holdMinor": 0, "availableMinor": 0, "currency": "MAD" }
   ```
   Errors:
-  - `422 VALIDATION_ERROR`: unknown type
+  - `400 VALIDATION_ERROR`: unknown type, currency other than MAD, missing `Idempotency-Key`
 - **Notes:**
   - AGENT and ADMIN only.
   - `type` uses the values of `accounts.account_type`. The response has the same shape as ISS-02.
@@ -160,7 +162,7 @@ Endpoints already wired (they exist today):
     creates in issuer_db.
   - AGENT and ADMIN access (G-04) needs the role from the gateway (CFL-59 follow-up, P7 Mouad): not needed for CFL-76.
 
-### ISS-03 — POST /api/issuer/prepaid/{cardId}/topup
+### ISS-03 — POST /api/issuer/prepaid/{cardId}/topup (done: backend CFL-121, app CFL-127)
 
 - **Screens:** C-10 (top up a prepaid card)
 - **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam
@@ -185,7 +187,7 @@ Endpoints already wired (they exist today):
   - Emits `card.operation.recorded` (`TOPUP`, `CREDITEE`), so the card history (`GET /api/cardholders/{holderId}/operations`) shows a "Recharge".
   - **Needs `maxBalanceMinor` in `card.status.changed`** (card-service, P6, CFL-120): without it the limit of the identification level is unknown and the top-up is refused.
 
-### ISS-04 — POST /api/issuer/accounts/{accountId}/deposits
+### ISS-04 — POST /api/issuer/accounts/{accountId}/deposits (done: backend CFL-156, app CFL-127)
 
 - **Screens:** G-03 (first deposit), G-04 (deposit modal)
 - **Team / Service / Owner:** Team C / issuer-service, module `authorization` / P5 Btissam

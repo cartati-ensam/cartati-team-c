@@ -15,7 +15,7 @@ interface Outcome { result: NewClientResult; account?: Account; card?: Card; pro
  * G-03 · Nouveau client — /agent/clients/nouveau. Wizard: identity → account → first card → summary.
  * Backend wins over the design: user-service generates the temporary password on POST /api/users,
  * so it is shown once AFTER creation (the design showed it at step 1).
- * Then: POST /api/cardholders (exists), account ISS-01, card CRD-04, deposit ISS-04 (missing in HTTP mode).
+ * Then: POST /api/cardholders, POST /api/issuer/accounts, POST /api/cards (masked card only), POST .../deposits.
  */
 @Component({
   selector: 'app-new-client',
@@ -100,18 +100,19 @@ export class NewClientComponent {
     const note = (what: string) => (e: unknown) => { problems.push(`${what} : ${errorMessage(e)}`); return of(undefined); };
     this.api.createClient({ firstName: this.first().trim(), lastName: this.last().trim(), phoneNumber: this.phoneDigits(), email: this.email().trim() || undefined,
       nationalId: this.cin().trim().toUpperCase(), openAccount: false, initialDepositMinor: 0 }).pipe(
-      switchMap((result) => this.api.openAccount(result.holder.id, this.acc()).pipe(
+      switchMap((result) => this.api.openAccount(result.holder, this.acc()).pipe(
         catchError(note('Compte non ouvert')),
         switchMap((account): Observable<Outcome> => {
           if (!account) {
             return of({ result, problems });
           }
           return this.api.issueCard({ holderId: result.holder.id, accountId: account.id, productType: this.acc() === 'PREPAYE' ? 'PREPAID' : 'CLASSIC',
+            kycLevel: this.acc() === 'PREPAYE' ? 'VERIFIE' : undefined, // the national ID was checked in step 1
             dailyLimitMinor: this.dailyMinor(), monthlyLimitMinor: this.monthlyMinor() }).pipe(
             catchError(note('Carte non émise')),
             switchMap((card) => {
               const dep = this.depositMinor() ?? 0;
-              const deposit$ = dep > 0 ? this.api.deposit(account.id, dep).pipe(catchError(note('Dépôt non effectué'))) : of(account);
+              const deposit$ = dep > 0 ? this.api.deposit(account, dep).pipe(catchError(note('Dépôt non effectué'))) : of(account);
               return deposit$.pipe(map((acc) => ({ result, account: acc ?? account, card: card ?? undefined, problems })));
             })
           );

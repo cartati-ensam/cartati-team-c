@@ -46,7 +46,7 @@ export class VirtualRevealComponent implements OnInit, OnDestroy {
       last4: r.pan.slice(-4),
       max: formatAmountMad(c.maxAmountMinor ?? 0),
       once: !!c.singleUse,
-      merchant: c.merchantName,
+      merchant: c.merchantId,
       until: until ? `La carte reste utilisable jusqu'à ${until.getHours().toString().padStart(2, '0')}:${until.getMinutes().toString().padStart(2, '0')}.` : ''
     });
     this.secret.set(r);
