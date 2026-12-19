@@ -204,6 +204,20 @@ class ResponseTimeTest {
     }
 
     @Test
+    void a_refund_on_a_locked_account_is_refused_in_under_2_s_then_credited_by_a_retry() {   // CFL-110
+        UUID transactionId = UUID.randomUUID();
+        assertThat(authorize(transactionId).status()).isEqualTo("AUTORISEE");
+        UUID refundId = UUID.randomUUID();
+
+        assertRefusedInTime(whileTheAccountIsLocked(() -> refund(refundId, transactionId)));
+        assertThat(ledgerLines(refundId)).isZero();
+
+        // nothing was stored: the same refundId can still be credited
+        assertThat(refund(refundId, transactionId).status()).isEqualTo("REMBOURSEE");
+        assertThat(ledgerLines(refundId)).isEqualTo(1);
+    }
+
+    @Test
     void no_free_connection_is_an_error_in_under_2_s_and_debits_nothing() throws Exception {
         long before = hold();
         UUID transactionId = UUID.randomUUID();
@@ -281,8 +295,17 @@ class ResponseTimeTest {
         if (otp != null) {
             body.put("otp", otp);
         }
+        return call("/api/issuer/authorizations", body);
+    }
+
+    private Answer refund(UUID refundId, UUID transactionId) {
+        return call("/api/issuer/refunds", Map.of("refundId", refundId, "transactionId", transactionId,
+                "amountMinor", 1_000, "currency", "MAD", "requestedAt", Instant.now().toString()));
+    }
+
+    private Answer call(String path, Map<String, Object> body) {
         long start = System.nanoTime();
-        ResponseEntity<JsonNode> response = http.postForEntity("/api/issuer/authorizations", body, JsonNode.class);
+        ResponseEntity<JsonNode> response = http.postForEntity(path, body, JsonNode.class);
         Duration duration = Duration.ofNanos(System.nanoTime() - start);
         return new Answer(HttpStatus.valueOf(response.getStatusCode().value()), response.getBody(), duration);
     }

@@ -43,11 +43,17 @@ public record CardOperationRecordedEvent(
     /** Exchange of the issuing bank's events (topic, durable), declared here by its producer. */
     public static final String EXCHANGE = "issuer";
 
-    /** The operation type of a payment decision. REFUND comes with its own ticket (CFL-110). */
+    /** The operation type of a payment decision. */
     public static final String AUTHORIZATION = "AUTHORIZATION";
 
     /** The operation type of a cancelled payment, status ANNULEE (CFL-88). */
     public static final String REVERSAL = "REVERSAL";
+
+    /** The operation type of money given back by a merchant (CFL-110): operationId = refundId. */
+    public static final String REFUND = "REFUND";
+
+    /** The only status of a REFUND, also for a partial one: each refund is its own line of the history. */
+    public static final String REMBOURSEE = "REMBOURSEE";
 
     /** The operation type of a prepaid card credited by its owner (CFL-121): no transactionId, no merchantId. */
     public static final String TOPUP = "TOPUP";

@@ -35,6 +35,7 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  * In ONE transaction, the authorization locked:
  *   AUTORISEE      -> ANNULEE; hold released, ledger REVERSAL, daily_spend of the payment's day reduced,
  *                     event card.operation.recorded (REVERSAL / ANNULEE)
+ *                     (already refunded, even in part: nothing moves, see giveBack)
  *   OTP_REQUIRED   -> ANNULEE; the code is wiped. Nothing was reserved: no ledger line, no event
  *   REFUSEE        -> nothing moves, the row stays REFUSEE
  *   ANNULEE        -> nothing moves (retry)
@@ -108,8 +109,16 @@ public class ReversalService {
         return authorization;
     }
 
+    /**
+     * Never after a refund (CFL-110): a refund means the merchant was paid, and a captured payment cannot be
+     * cancelled (the switch refuses it). Releasing the hold too would give the same money back twice.
+     */
     private void giveBack(Authorization authorization, Instant now) {
         UUID transactionId = authorization.getTransactionId();
+        if (ledger.sumRefunded(transactionId) > 0) {
+            log.warn("Annulation sans effet : paiement déjà remboursé, en tout ou en partie");
+            return;
+        }
         Account account = accounts.findByIdForUpdate(authorization.getAccountId()).orElseThrow();
         LedgerEntry debit = ledger.findByOperationIdAndEntryType(transactionId, LedgerEntryType.DEBIT)
                 .orElseThrow(() -> new IllegalStateException("Approved payment without DEBIT line"));
