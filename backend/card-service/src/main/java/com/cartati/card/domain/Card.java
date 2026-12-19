@@ -98,6 +98,21 @@ public class Card {
         this.status = target;
     }
 
+    /**
+     * Closes a virtual card whose validity is over (CFL-126). A system move, not a holder's one, so it is
+     * not in {@link CardStatus#canMoveTo(CardStatus)}: ACTIVE or BLOCKED become CLOSED. An opposed or
+     * already closed card stays as it is.
+     *
+     * @return true if the status changed
+     */
+    public boolean expire() {
+        if (status == CardStatus.OPPOSED || status == CardStatus.CLOSED) {
+            return false;
+        }
+        this.status = CardStatus.CLOSED;
+        return true;
+    }
+
     public UUID getId() {
         return id;
     }
