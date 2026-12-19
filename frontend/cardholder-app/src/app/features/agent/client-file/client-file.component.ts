@@ -16,7 +16,7 @@ type Modal = null | 'issue' | 'deposit' | 'block-client' | { card: Card };
 /**
  * G-04 · Fiche client — /agent/clients/:id, with G-05 · Émettre une carte (modal).
  * Exists: GET /api/cardholders/{id} + /cards, POST /api/cards/{id}/block|unblock, GET /api/cards/{id}/limits.
- * Missing: accounts ISS-02, deposit ISS-04, issue with product + limits CRD-04, block client by an AGENT (USR-02 notes).
+ * Missing: accounts of a holder ISS-02, block client by an AGENT (USR-02 notes).
  */
 @Component({
   selector: 'app-client-file',
@@ -116,7 +116,7 @@ export class ClientFileComponent implements OnInit {
     const f = this.file();
     if (!f) { return; }
     this.busy.set(true);
-    this.api.openAccount(f.holder.id, type).subscribe({
+    this.api.openAccount(f.holder, type).subscribe({
       next: (a) => {
         this.busy.set(false);
         this.file.set({ ...f, accounts: [...f.accounts, a] });
@@ -134,7 +134,9 @@ export class ClientFileComponent implements OnInit {
     if (!f || !this.accId()) { return; }
     this.busy.set(true);
     this.modalError.set(null);
-    this.api.issueCard({ holderId: f.holder.id, accountId: this.accId(), productType: this.prod(), dailyLimitMinor: d, monthlyLimitMinor: m }).subscribe({
+    // An agent always has the national ID card in hand (G-03 asks for it): a prepaid card is issued as VERIFIED.
+    this.api.issueCard({ holderId: f.holder.id, accountId: this.accId(), productType: this.prod(),
+      kycLevel: this.prod() === 'PREPAID' ? 'VERIFIE' : undefined, dailyLimitMinor: d, monthlyLimitMinor: m }).subscribe({
       next: (c) => {
         this.busy.set(false);
         this.issued.set(c);
@@ -148,10 +150,11 @@ export class ClientFileComponent implements OnInit {
   protected doDeposit(): void {
     const f = this.file();
     const amt = this.amountMinor();
-    if (!f || !amt) { return; }
+    const account = f?.accounts.find((a) => a.id === this.accId());
+    if (!f || !amt || !account) { return; }
     this.busy.set(true);
     this.modalError.set(null);
-    this.api.deposit(this.accId(), amt).subscribe({
+    this.api.deposit(account, amt).subscribe({
       next: (a) => {
         this.busy.set(false);
         this.modal.set(null);

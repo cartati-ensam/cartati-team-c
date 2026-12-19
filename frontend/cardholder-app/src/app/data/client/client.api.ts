@@ -3,7 +3,7 @@ import { Injectable, inject } from '@angular/core';
 import { Observable, forkJoin, map, of, switchMap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
-import { formatAmount, uuid } from '../../core/format';
+import { formatAmount } from '../../core/format';
 import { UserProfile } from '../../core/models/auth.model';
 import {
   Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
@@ -18,7 +18,41 @@ import { mockDelay, mockError } from '../mock-delay';
 
 export interface Page<T> { content: T[]; totalElements: number; totalPages: number; number: number; size: number }
 export interface OperationQuery { type: OperationFilter; cardId?: string; page: number; size: number }
-export interface TopupResult { card: Card; account: Account }
+/** issuer-service TopUpResponse (CFL-121), amounts in cents. */
+export interface TopupResult {
+  topupId: string;
+  cardId: string;
+  amountMinor: number;
+  /** The new balance of the prepaid account. */
+  prepaidBalanceMinor: number;
+  /** What can still be spent on the source account (balance − hold). */
+  sourceAvailableMinor: number;
+}
+
+/**
+ * C-08 choice → card-service rules (CFL-126). "Usage unique" still needs a validity: 24 h, the longest allowed.
+ */
+export const VIRTUAL_VALIDITY: Record<VirtualCardRequest['validity'], { singleUse: boolean; validityHours: number }> = {
+  ONCE: { singleUse: true, validityHours: 24 },
+  H1: { singleUse: false, validityHours: 1 },
+  H6: { singleUse: false, validityHours: 6 },
+  H24: { singleUse: false, validityHours: 24 }
+};
+
+/** card-service VirtualCardResponse (CFL-126): pan and cvv only on the first call (201), never on a replay (200). */
+interface VirtualCardResponse {
+  card: Card;
+  rules: { parentCardId: string; singleUse: boolean; maxAmountMinor: number; merchantId?: string; validUntil: string };
+  pan?: string;
+  cvv?: string;
+}
+
+/** "dd/MM HH:mm", local time: the end of validity shown on the reveal screen. */
+export function validityText(iso: string): string {
+  const d = new Date(iso);
+  const pad = (n: number) => n.toString().padStart(2, '0');
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 /**
  * The bounds of card-service application.yml (min-/max-daily-minor, min-/max-monthly-minor). Used by the mock, and
@@ -59,8 +93,10 @@ export abstract class ClientApi {
   abstract operations(holderId: string, query: OperationQuery): Observable<Page<Operation>>;
   abstract operation(operationId: string): Observable<Operation>;
   abstract pendingOtp(): Observable<OtpChallenge | null>;
-  abstract createVirtual(holderId: string, request: VirtualCardRequest): Observable<VirtualCardReveal>;
-  abstract topup(cardId: string, amountMinor: number, sourceAccountId: string): Observable<TopupResult>;
+  /** idempotencyKey: a UUID made once per form, so a retry after a network error cannot create a second card. */
+  abstract createVirtual(holderId: string, request: VirtualCardRequest, idempotencyKey: string): Observable<VirtualCardReveal>;
+  /** idempotencyKey: a UUID made once per form, so a retry cannot debit the source account twice. */
+  abstract topup(cardId: string, amountMinor: number, sourceAccountId: string, idempotencyKey: string): Observable<TopupResult>;
   abstract addToWallet(cardId: string): Observable<Card>;
   abstract removeFromWallet(cardId: string): Observable<Card>;
   abstract walletQr(cardId: string): Observable<WalletQr>;
@@ -159,14 +195,29 @@ export class HttpClientApi extends ClientApi {
     return missingEndpoint('ISS-06', 'GET /api/issuer/otp/pending');
   }
 
-  createVirtual(_holderId: string, request: VirtualCardRequest): Observable<VirtualCardReveal> {
-    // TODO(MISSING-ENDPOINT: CRD-03)
-    return missingEndpoint('CRD-03', `POST /api/cards/virtual (validity ${request.validity})`);
+  /**
+   * Exists (CFL-126): POST /api/cards/virtual. 201 with the full number and CVV, the only time they are sent.
+   * 200 = this Idempotency-Key already made a card: same card, no number, so there is nothing to reveal.
+   */
+  createVirtual(_holderId: string, request: VirtualCardRequest, idempotencyKey: string): Observable<VirtualCardReveal> {
+    const body = { parentCardId: request.parentCardId, ...VIRTUAL_VALIDITY[request.validity], maxAmountMinor: request.maxAmountMinor,
+      merchantId: request.merchantId || null };
+    return this.http.post<VirtualCardResponse>(`${this.base}/cards/virtual`, body, { headers: { 'Idempotency-Key': idempotencyKey } }).pipe(
+      map((r) => {
+        if (!r.pan || !r.cvv) {
+          throw new Error('Cette carte virtuelle a déjà été créée : son numéro ne peut plus être affiché.');
+        }
+        const card: Card = { ...r.card, validUntil: r.rules.validUntil, singleUse: r.rules.singleUse, used: false,
+          maxAmountMinor: r.rules.maxAmountMinor, merchantId: r.rules.merchantId };
+        return { card, pan: r.pan, cvv: r.cvv, expiry: validityText(r.rules.validUntil) };
+      })
+    );
   }
 
-  topup(cardId: string): Observable<TopupResult> {
-    // TODO(MISSING-ENDPOINT: ISS-03)
-    return missingEndpoint('ISS-03', `POST /api/issuer/prepaid/${cardId}/topup`);
+  /** Exists (CFL-121, issuer-service P5 Btissam): POST /api/issuer/prepaid/{cardId}/topup, from a current account. */
+  topup(cardId: string, amountMinor: number, sourceAccountId: string, idempotencyKey: string): Observable<TopupResult> {
+    return this.http.post<TopupResult>(`${this.base}/issuer/prepaid/${cardId}/topup`, { sourceAccountId, amountMinor, currency: 'MAD' },
+      { headers: { 'Idempotency-Key': idempotencyKey } });
   }
 
   addToWallet(cardId: string): Observable<Card> {
@@ -274,7 +325,7 @@ export class MockClientApi extends ClientApi {
     }, 400);
   }
 
-  createVirtual(holderId: string, request: VirtualCardRequest): Observable<VirtualCardReveal> {
+  createVirtual(holderId: string, request: VirtualCardRequest, _idempotencyKey: string): Observable<VirtualCardReveal> {
     const courant = this.bank.accountsOf(holderId).find((a) => a.type === 'COURANT');
     if (!courant) {
       return mockError(409, 'INVALID_STATUS_TRANSITION', 'Aucun compte courant pour adosser la carte virtuelle.');
@@ -282,24 +333,26 @@ export class MockClientApi extends ClientApi {
     if (request.maxAmountMinor <= 0 || request.maxAmountMinor > courant.balanceMinor - courant.reservedMinor) {
       return mockError(400, 'VALIDATION_ERROR', `Montant maximum invalide (disponible : ${formatAmount(courant.balanceMinor - courant.reservedMinor)} MAD).`, 700);
     }
-    const hours = { ONCE: 24, H1: 1, H6: 6, H24: 24 }[request.validity];
-    const validUntil = new Date(Date.now() + hours * HOUR);
+    if (request.merchantId && !/^[A-Za-z0-9_-]{1,64}$/.test(request.merchantId)) {
+      return mockError(400, 'VALIDATION_ERROR', 'Code commerçant invalide (lettres, chiffres, - et _).', 700);
+    }
+    const { singleUse, validityHours } = VIRTUAL_VALIDITY[request.validity];
+    const validUntil = new Date(Date.now() + validityHours * HOUR);
     const { pan, masked } = this.bank.newPan();
     const holder = this.bank.holder(holderId);
     const card: Card = {
       id: this.bank.nextId('ca4d2000'), holderId, productType: 'VIRTUAL', maskedPan: masked, expiryMonth: validUntil.getMonth() + 1,
       expiryYear: validUntil.getFullYear(), status: 'ACTIVE', accountId: courant.id, createdAt: new Date().toISOString(),
       holderName: holder ? `${holder.firstName} ${holder.lastName}` : undefined, validUntil: validUntil.toISOString(),
-      singleUse: request.validity === 'ONCE', used: false, maxAmountMinor: request.maxAmountMinor, merchantName: request.merchantName
+      singleUse, used: false, maxAmountMinor: request.maxAmountMinor, merchantId: request.merchantId
     };
     this.bank.cards.push(card);
     this.bank.limits.set(card.id, { dailyLimitMinor: request.maxAmountMinor, monthlyLimitMinor: request.maxAmountMinor, usage: { todayMinor: 0, monthMinor: 0 } });
     const cvv = String(100 + Math.floor(Math.random() * 900));
-    const pad = (n: number) => n.toString().padStart(2, '0');
-    return mockDelay<VirtualCardReveal>({ card, pan, cvv, expiry: `${pad(validUntil.getDate())}/${pad(validUntil.getMonth() + 1)} ${pad(validUntil.getHours())}:${pad(validUntil.getMinutes())}` }, 1100);
+    return mockDelay<VirtualCardReveal>({ card, pan, cvv, expiry: validityText(validUntil.toISOString()) }, 1100);
   }
 
-  topup(cardId: string, amountMinor: number, sourceAccountId: string): Observable<TopupResult> {
+  topup(cardId: string, amountMinor: number, sourceAccountId: string, idempotencyKey: string): Observable<TopupResult> {
     const card = this.bank.card(cardId);
     const prepaidAcc = card ? this.bank.accounts.find((a) => a.id === card.accountId) : undefined;
     const source = this.bank.accounts.find((a) => a.id === sourceAccountId);
@@ -311,17 +364,18 @@ export class MockClientApi extends ClientApi {
     }
     const max = prepaidAcc.maxBalanceMinor ?? 500000;
     if (amountMinor <= 0 || prepaidAcc.balanceMinor + amountMinor > max) {
-      return mockError(400, 'VALIDATION_ERROR', `Le solde dépasserait le maximum autorisé (${formatAmount(max)} MAD).`, 700);
+      return mockError(422, 'MAX_BALANCE_EXCEEDED', `Le solde dépasserait le maximum autorisé (${formatAmount(max)} MAD).`, 700);
     }
     if (source.balanceMinor - source.reservedMinor < amountMinor) {
-      return mockError(400, 'VALIDATION_ERROR', 'Solde insuffisant sur le compte source.', 700);
+      return mockError(422, 'INSUFFICIENT_FUNDS', 'Solde insuffisant sur le compte source.', 700);
     }
     source.balanceMinor -= amountMinor;
     prepaidAcc.balanceMinor += amountMinor;
     card.balanceMinor = prepaidAcc.balanceMinor;
-    this.bank.addOperation({ cardId, maskedPan: card.maskedPan, transactionId: uuid(), type: 'RECHARGE', status: 'AUTORISEE', merchantName: 'Recharge prépayée',
+    this.bank.addOperation({ cardId, maskedPan: card.maskedPan, transactionId: idempotencyKey, type: 'RECHARGE', status: 'AUTORISEE', merchantName: 'Recharge prépayée',
       amountMinor, signedMinor: amountMinor, balanceAfterMinor: prepaidAcc.balanceMinor, at: new Date().toISOString() });
-    return mockDelay({ card, account: prepaidAcc }, 900);
+    return mockDelay<TopupResult>({ topupId: idempotencyKey, cardId, amountMinor, prepaidBalanceMinor: prepaidAcc.balanceMinor,
+      sourceAvailableMinor: source.balanceMinor - source.reservedMinor }, 900);
   }
 
   addToWallet(cardId: string): Observable<Card> {

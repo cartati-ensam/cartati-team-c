@@ -96,19 +96,19 @@ describe('Mock APIs (team C)', () => {
     const api = TestBed.inject(ClientApi);
     const courant = bank.accountsOf(SALMA_HOLDER).find((a) => a.type === 'COURANT')!;
     const before = courant.balanceMinor;
-    api.topup(PREPAID, 20_050, courant.id).subscribe();
+    api.topup(PREPAID, 20_050, courant.id, 'k1').subscribe();
     tick(1000);
     expect(bank.card(PREPAID)?.balanceMinor).toBe(86_000 + 20_050);
     expect(courant.balanceMinor).toBe(before - 20_050);
-    api.topup(PREPAID, 500_000, courant.id).subscribe({ error: fail });
+    api.topup(PREPAID, 500_000, courant.id, 'k2').subscribe({ error: fail });
     tick(1000);
-    expect(errors[0].error.code).toBe('VALIDATION_ERROR');
+    expect(errors[0].error.code).toBe('MAX_BALANCE_EXCEEDED');
   }));
 
   it('creates a virtual card once and gives its PAN/CVV only in that answer', fakeAsync(() => {
     const api = TestBed.inject(ClientApi);
     let pan = '';
-    api.createVirtual(SALMA_HOLDER, { validity: 'ONCE', maxAmountMinor: 30_000 }).subscribe((r) => {
+    api.createVirtual(SALMA_HOLDER, { parentCardId: PREPAID, validity: 'ONCE', maxAmountMinor: 30_000 }, 'k3').subscribe((r) => {
       pan = r.pan;
       expect(r.cvv).toMatch(/^\d{3}$/);
       expect(r.card.maskedPan).toBe(`${pan.slice(0, 6)}******${pan.slice(-4)}`);

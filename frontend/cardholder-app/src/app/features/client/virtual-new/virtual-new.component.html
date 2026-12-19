@@ -46,9 +46,10 @@
               <button type="button" role="switch" class="sw" [class.on]="one()" [attr.aria-checked]="one()" aria-label="Limiter à un commerçant" (click)="one.set(!one())"><i></i></button>
             </div>
             @if (one()) {
-              <label class="col" style="gap:6px;animation:rise 240ms var(--e-out)"><span class="lbl">Commerçant</span>
-                <span class="field" [class.err]="one() && !merchant().trim()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-2)" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
-                  <input [value]="merchant()" (input)="merchant.set($any($event.target).value)" placeholder="Nom du commerçant" aria-label="Commerçant" maxlength="80"></span>
+              <label class="col" style="gap:6px;animation:rise 240ms var(--e-out)"><span class="lbl">Code commerçant</span>
+                <span class="field" [class.err]="merchant().trim() && merchantErr()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--ink-2)" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+                  <input [value]="merchant()" (input)="merchant.set($any($event.target).value)" placeholder="Code commerçant (ex. MARJANE_01)" aria-label="Code commerçant" maxlength="64" autocapitalize="off" spellcheck="false"></span>
+                @if (merchant().trim() && merchantErr()) { <span class="muted" style="font-size:12px;color:var(--red, #c0392b)">{{ merchantErr() }}</span> }
               </label>
             }
           </div>

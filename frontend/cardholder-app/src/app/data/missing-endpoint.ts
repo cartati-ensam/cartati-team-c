@@ -15,14 +15,34 @@ export function missingEndpoint<T>(endpointId: string, endpoint: string): Observ
   return throwError(() => new MissingEndpointError(endpointId, endpoint));
 }
 
+/**
+ * Codes (ProblemDetail property "code") whose message the app writes itself, because the backend detail is
+ * technical. VALIDATION_ERROR is not here: its detail says which field is wrong.
+ */
+const CODE_MESSAGES: Record<string, string> = {
+  MAX_BALANCE_EXCEEDED: 'Le solde de la carte prépayée dépasserait son plafond.',
+  INSUFFICIENT_FUNDS: 'Solde insuffisant sur le compte source.',
+  ACCOUNT_CLOSED: 'Ce compte est fermé.',
+  CARD_NOT_ACTIVE: 'La carte doit être active (ni bloquée ni en opposition).',
+  IDEMPOTENCY_KEY_REUSED: 'Cette demande a déjà été envoyée avec d\'autres données. Recommencez.',
+  IDEMPOTENCY_CONFLICT: 'Cette demande a déjà été envoyée avec d\'autres données. Recommencez.'
+};
+
 /** Human message for any error coming out of a data service. */
 export function errorMessage(err: unknown, fallback = 'Une erreur est survenue. Réessayez.'): string {
   if (err instanceof MissingEndpointError) {
     return err.message;
   }
-  const e = err as { error?: { detail?: string; title?: string }; status?: number };
+  const e = err as { error?: { detail?: string; title?: string; code?: string }; status?: number; message?: string };
   if (e?.status === 0) {
     return 'Impossible de joindre la gateway (port 8080).';
+  }
+  const code = e?.error?.code;
+  if (code && CODE_MESSAGES[code]) {
+    return CODE_MESSAGES[code];
+  }
+  if (err instanceof Error && !e?.status) {
+    return err.message;   // thrown by a data service while mapping a response
   }
   return e?.error?.detail ?? e?.error?.title ?? fallback;
 }

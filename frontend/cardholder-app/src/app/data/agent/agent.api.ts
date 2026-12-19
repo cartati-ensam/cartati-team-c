@@ -6,7 +6,7 @@ import { UserProfile } from '../../core/models/auth.model';
 import { Account, Card, CardLimits, Cardholder, ProductType } from '../../core/models/bank.model';
 import { demoTempPassword, formatAmount, relativeDate, uuid } from '../../core/format';
 import { AuthService } from '../../core/auth/auth.service';
-import { missingEndpoint } from '../missing-endpoint';
+import { BackendAccount, toAccount } from '../client/account-mapper';
 import { MockBank } from '../mock-bank';
 import { mockDelay, mockError } from '../mock-delay';
 import { Page } from '../client/client.api';
@@ -58,9 +58,17 @@ export interface IssueCardRequest {
   holderId: string;
   accountId: string;
   productType: ProductType;
+  /** PREPAID only: decides the maximum balance (card-service: ANONYMOUS 2 000 MAD, VERIFIED 20 000 MAD). */
+  kycLevel?: 'ANONYME' | 'VERIFIE';
   dailyLimitMinor: number;
   monthlyLimitMinor: number;
 }
+
+/** card-service prepaid ceilings (cartati.card.prepaid in application.yml), in cents. */
+export const PREPAID_MAX_BALANCE = { ANONYME: 200000, VERIFIE: 2000000 } as const;
+
+/** card-service IssuedCardResponse: for an AGENT the card only, never pan nor cvv (CFL-120). */
+interface IssuedCardResponse { card: Card }
 
 /**
  * Agent space (role AGENT).
@@ -73,9 +81,10 @@ export abstract class AgentApi {
   abstract search(query: string, status: ClientStatusFilter, page: number, size: number): Observable<Page<ClientRow>>;
   abstract createClient(request: NewClientRequest): Observable<NewClientResult>;
   abstract clientFile(holderId: string): Observable<ClientFile>;
-  abstract openAccount(holderId: string, type: Account['type']): Observable<Account>;
+  /** The issuer keys accounts by the person (users.id), so the agent passes the whole cardholder. */
+  abstract openAccount(holder: Cardholder, type: Account['type'], idempotencyKey?: string): Observable<Account>;
   abstract issueCard(request: IssueCardRequest): Observable<Card>;
-  abstract deposit(accountId: string, amountMinor: number): Observable<Account>;
+  abstract deposit(account: Account, amountMinor: number, idempotencyKey?: string): Observable<Account>;
   abstract blockCard(cardId: string): Observable<Card>;
   abstract unblockCard(cardId: string): Observable<Card>;
   abstract blockClient(userId: string): Observable<UserProfile>;
@@ -159,7 +168,7 @@ export class HttpAgentApi extends AgentApi {
   /**
    * Exists: POST /api/users (role CLIENT, returns the temporary password once), then POST /api/cardholders
    * with the same name and phone (card-service keeps a copy for the search, CFL-155).
-   * The first account (ISS-01) and the initial deposit (ISS-04) are still missing.
+   * The first account, the card and the initial deposit are separate calls (openAccount, issueCard, deposit).
    */
   createClient(request: NewClientRequest): Observable<NewClientResult> {
     const body = { phoneNumber: request.phoneNumber, firstName: request.firstName, lastName: request.lastName,
@@ -188,22 +197,32 @@ export class HttpAgentApi extends AgentApi {
     )));
   }
 
-  openAccount(holderId: string, type: Account['type']): Observable<Account> {
-    // TODO(MISSING-ENDPOINT: ISS-01)
-    return missingEndpoint('ISS-01', `POST /api/issuer/accounts (holderId ${holderId}, type ${type})`);
+  /**
+   * Exists (CFL-75, issuer-service P5 Btissam): POST /api/issuer/accounts. The agent is the X-User-Id set by the gateway.
+   * The Idempotency-Key is new for each call: the button is disabled while a call runs.
+   */
+  openAccount(holder: Cardholder, type: Account['type'], idempotencyKey = uuid()): Observable<Account> {
+    const body = { ownerUserId: holder.userId, type: type === 'PREPAYE' ? 'PREPAID' : 'CHECKING', currency: 'MAD' };
+    return this.http.post<BackendAccount>(`${this.base}/issuer/accounts`, body, { headers: { 'Idempotency-Key': idempotencyKey } })
+      .pipe(map((a) => toAccount(a, holder.id)));
   }
 
   /**
-   * POST /api/cards exists but takes only {holderId, accountId} and returns the full PAN and CVV.
-   * TODO(MISSING-ENDPOINT: CRD-04) productType + limits, and a response without PAN/CVV for an agent.
+   * Exists (CFL-120): POST /api/cards with the product, the KYC level (PREPAID) and the starting limits.
+   * card-service sees the AGENT role and answers the card only: the agent never sees the full number nor the CVV.
    */
   issueCard(request: IssueCardRequest): Observable<Card> {
-    return missingEndpoint('CRD-04', `POST /api/cards (productType ${request.productType})`);
+    const body = { holderId: request.holderId, accountId: request.accountId, productType: request.productType,
+      kycLevel: request.productType === 'PREPAID' ? (request.kycLevel === 'ANONYME' ? 'ANONYMOUS' : 'VERIFIED') : null,
+      dailyLimitMinor: request.dailyLimitMinor, monthlyLimitMinor: request.monthlyLimitMinor };
+    return this.http.post<IssuedCardResponse>(`${this.base}/cards`, body).pipe(map((r) => r.card));
   }
 
-  deposit(accountId: string, amountMinor: number): Observable<Account> {
-    // TODO(MISSING-ENDPOINT: ISS-04)
-    return missingEndpoint('ISS-04', `POST /api/issuer/accounts/${accountId}/deposits (${amountMinor})`);
+  /** Exists (CFL-156, issuer-service P5 Btissam): POST /api/issuer/accounts/{id}/deposits, cash at the agency. */
+  deposit(account: Account, amountMinor: number, idempotencyKey = uuid()): Observable<Account> {
+    return this.http.post<BackendAccount>(`${this.base}/issuer/accounts/${account.id}/deposits`,
+      { amountMinor, currency: 'MAD', label: 'Dépôt en agence' }, { headers: { 'Idempotency-Key': idempotencyKey } })
+      .pipe(map((a) => ({ ...toAccount(a, account.holderId), maxBalanceMinor: account.maxBalanceMinor })));
   }
 
   /** Exists: POST /api/cards/{id}/block */
@@ -300,7 +319,8 @@ export class MockAgentApi extends AgentApi {
     return mockDelay({ holder, user, accounts: this.bank.accountsOf(holderId), cards: this.bank.cardsOf(holderId) }, 500);
   }
 
-  openAccount(holderId: string, type: Account['type']): Observable<Account> {
+  openAccount(holder: Cardholder, type: Account['type']): Observable<Account> {
+    const holderId = holder.id;
     const account: Account = { id: this.bank.nextId('acc00000'), holderId, type, number: `00${type === 'COURANT' ? 71 : 72} ${4500 + this.bank.accounts.length}`,
       balanceMinor: 0, reservedMinor: 0, status: 'OUVERT', maxBalanceMinor: type === 'PREPAYE' ? 500000 : undefined };
     this.bank.accounts.push(account);
@@ -326,15 +346,19 @@ export class MockAgentApi extends AgentApi {
       holderName: `${holder.firstName} ${holder.lastName}`,
       balanceMinor: request.productType === 'PREPAID' ? account.balanceMinor : undefined,
       maxBalanceMinor: request.productType === 'PREPAID' ? account.maxBalanceMinor : undefined,
-      kycLevel: request.productType === 'PREPAID' ? 'VERIFIE' : undefined };
+      kycLevel: request.productType === 'PREPAID' ? (request.kycLevel ?? 'VERIFIE') : undefined };
+    if (request.productType === 'PREPAID') {
+      account.maxBalanceMinor = PREPAID_MAX_BALANCE[card.kycLevel!];
+      card.maxBalanceMinor = account.maxBalanceMinor;
+    }
     this.bank.cards.push(card);
     const limits: CardLimits = { dailyLimitMinor: request.dailyLimitMinor, monthlyLimitMinor: request.monthlyLimitMinor, usage: { todayMinor: 0, monthMinor: 0 } };
     this.bank.limits.set(card.id, limits);
     return mockDelay(card, 1000);
   }
 
-  deposit(accountId: string, amountMinor: number): Observable<Account> {
-    const account = this.bank.accounts.find((a) => a.id === accountId);
+  deposit(target: Account, amountMinor: number): Observable<Account> {
+    const account = this.bank.accounts.find((a) => a.id === target.id);
     if (!account) {
       return mockError(404, 'NOT_FOUND', 'Compte introuvable.');
     }
