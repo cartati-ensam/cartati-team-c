@@ -18,12 +18,16 @@ import com.cartati.card.config.LimitsProperties;
 import com.cartati.card.domain.CardStatus;
 import com.cartati.card.dto.CardLimitsResponse;
 import com.cartati.card.dto.CardResponse;
+import com.cartati.card.dto.CreateVirtualCardRequest;
 import com.cartati.card.dto.IssueCardRequest;
 import com.cartati.card.dto.IssuedCardResponse;
 import com.cartati.card.dto.StatusChangeRequest;
 import com.cartati.card.dto.UpdateLimitsRequest;
+import com.cartati.card.dto.VirtualCardResponse;
+import com.cartati.card.exception.VirtualCardRefusedException;
 import com.cartati.card.service.CardControlService;
 import com.cartati.card.service.CardService;
+import com.cartati.card.service.VirtualCardService;
 
 import jakarta.validation.Valid;
 
@@ -31,13 +35,18 @@ import jakarta.validation.Valid;
 @RequestMapping("/api/cards")
 public class CardController {
 
+    static final String IDEMPOTENCY_KEY_HEADER = "Idempotency-Key";
+
     private final CardService cards;
     private final CardControlService control;
+    private final VirtualCardService virtualCards;
     private final LimitsProperties limitsProperties;
 
-    public CardController(CardService cards, CardControlService control, LimitsProperties limitsProperties) {
+    public CardController(CardService cards, CardControlService control, VirtualCardService virtualCards,
+                          LimitsProperties limitsProperties) {
         this.cards = cards;
         this.control = control;
+        this.virtualCards = virtualCards;
         this.limitsProperties = limitsProperties;
     }
 
@@ -48,6 +57,24 @@ public class CardController {
         return ResponseEntity.created(URI.create("/api/cards/" + issued.card().id()))
                 .cacheControl(CacheControl.noStore())
                 .body(issued);
+    }
+
+    /**
+     * Temporary virtual card (CFL-126), from one of the caller's cards (or any card for an AGENT or ADMIN).
+     * 201 with the full number and CVV, once. The same Idempotency-Key again: 200, the same card, without
+     * them. No cache anywhere.
+     */
+    @PostMapping("/virtual")
+    public ResponseEntity<VirtualCardResponse> createVirtual(@Valid @RequestBody CreateVirtualCardRequest request,
+            @RequestHeader(name = IDEMPOTENCY_KEY_HEADER, required = false) String idempotencyKey,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        VirtualCardService.Creation creation = virtualCards.create(request, idempotencyKey(idempotencyKey),
+                Caller.from(userId, roles));
+        ResponseEntity.BodyBuilder response = creation.created()
+                ? ResponseEntity.created(URI.create("/api/cards/" + creation.body().card().id()))
+                : ResponseEntity.ok();
+        return response.cacheControl(CacheControl.noStore()).body(creation.body());
     }
 
     /** One card, masked. Only its holder, or an AGENT or ADMIN (403 otherwise). */
@@ -102,6 +129,17 @@ public class CardController {
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
         return CardLimitsResponse.from(control.changeLimits(id, request.dailyLimitMinor(),
                 request.monthlyLimitMinor(), Caller.from(userId, roles)), limitsProperties);
+    }
+
+    private static UUID idempotencyKey(String header) {
+        if (header == null || header.isBlank()) {
+            throw VirtualCardRefusedException.missingIdempotencyKey();
+        }
+        try {
+            return UUID.fromString(header.trim());
+        } catch (IllegalArgumentException e) {
+            throw VirtualCardRefusedException.missingIdempotencyKey();
+        }
     }
 
     private static String reason(StatusChangeRequest request) {

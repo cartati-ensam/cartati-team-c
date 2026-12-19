@@ -80,6 +80,29 @@ class AccountTest {
     }
 
     @Test
+    void a_release_gives_the_reserved_money_back_and_does_not_move_the_balance() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(100_000));
+        account.reserve(Money.mad(30_000));
+
+        account.release(Money.mad(20_000));
+
+        assertThat(account.hold()).isEqualTo(Money.mad(10_000));
+        assertThat(account.balance()).isEqualTo(Money.mad(100_000));
+    }
+
+    @Test
+    void a_release_is_positive_and_never_more_than_what_is_reserved() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(100_000));
+        account.reserve(Money.mad(30_000));
+
+        assertThatThrownBy(() -> account.release(Money.mad(0))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.release(Money.mad(30_001))).isInstanceOf(IllegalStateException.class);
+        assertThat(account.hold()).isEqualTo(Money.mad(30_000));
+    }
+
+    @Test
     void a_deposit_raises_the_balance_and_the_available_money_not_the_hold() {
         Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
 

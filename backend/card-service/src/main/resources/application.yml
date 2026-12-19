@@ -53,6 +53,10 @@ cartati:
       min-monthly-minor: 10000            # 100 MAD/month
       max-daily-minor: 5000000            # 50 000 MAD/day: highest limit a holder can set
       max-monthly-minor: 20000000         # 200 000 MAD/month
+    virtual:                              # temporary virtual cards (CFL-126)
+      bin: ${CARD_VIRTUAL_BIN:497012}     # own range: the switch routes it to our issuer (CFL-125)
+      max-validity-hours: 24              # "quelques heures" (cahier §4)
+      expiry-poll-ms: 60000               # the expiry job closes the expired cards every minute
   consumers:
     enabled: true                         # listens to card.operation.recorded (CFL-77)
   outbox:

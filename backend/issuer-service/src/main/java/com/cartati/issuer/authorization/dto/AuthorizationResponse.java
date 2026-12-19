@@ -26,4 +26,22 @@ public record AuthorizationResponse(UUID transactionId, AuthorizationStatus stat
                 authorization.getRefusalCode(), authorization.getAuthorizationCode(),
                 authorization.getPanMasked(), respondedAt);
     }
+
+    /**
+     * The answer to a reversal (CFL-88): always ANNULEE, as the contract asks, even when the stored payment
+     * was REFUSEE (nothing to give back) or is not known yet. No refusal code nor authorization code.
+     */
+    public static AuthorizationResponse reversed(Authorization authorization, Instant respondedAt) {
+        return new AuthorizationResponse(authorization.getTransactionId(), AuthorizationStatus.ANNULEE, null, null,
+                authorization.getPanMasked(), respondedAt);
+    }
+
+    /**
+     * The answer to an authorization that arrives after its reversal (CFL-88): REFUSEE, nothing is reserved.
+     * BANQUE_INDISPONIBLE is what the switch already decided when it timed out and sent the reversal.
+     */
+    public static AuthorizationResponse refusedAfterReversal(UUID transactionId, Instant respondedAt) {
+        return new AuthorizationResponse(transactionId, AuthorizationStatus.REFUSEE,
+                RefusalCode.BANQUE_INDISPONIBLE, null, null, respondedAt);
+    }
 }

@@ -45,6 +45,28 @@ class LedgerEntryTest {
     }
 
     @Test
+    void a_reversal_copies_its_debit() {
+        LedgerEntry debit = LedgerEntry.debit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(20_000), NOW);
+
+        LedgerEntry reversal = LedgerEntry.reversalOf(debit, NOW.plusSeconds(3));
+
+        assertThat(reversal.getId()).isNotEqualTo(debit.getId());
+        assertThat(reversal.getAccountId()).isEqualTo(debit.getAccountId());
+        assertThat(reversal.getTransactionId()).isEqualTo(debit.getTransactionId());
+        assertThat(reversal.getOperationId()).isEqualTo(debit.getOperationId());
+        assertThat(reversal.getEntryType()).isEqualTo(LedgerEntryType.REVERSAL);
+        assertThat(reversal.getAmountCents()).isEqualTo(20_000L);
+        assertThat(reversal.getCreatedAt()).isEqualTo(NOW.plusSeconds(3));
+    }
+
+    @Test
+    void only_a_debit_can_be_reversed() {
+        LedgerEntry deposit = LedgerEntry.deposit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(1), NOW);
+
+        assertThatThrownBy(() -> LedgerEntry.reversalOf(deposit, NOW)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void a_deposit_line_is_always_positive() {
         assertThatThrownBy(() -> LedgerEntry.deposit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(0), NOW))
                 .isInstanceOf(IllegalArgumentException.class);

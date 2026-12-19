@@ -30,6 +30,15 @@ public interface CardRepository extends JpaRepository<Card, UUID> {
     @Query("SELECT c FROM Card c WHERE c.id = :id")
     Optional<Card> findForChangeById(@Param("id") UUID id);
 
+    /**
+     * Locks a card's row (SELECT ... FOR UPDATE) WITHOUT changing its version: used to create a virtual card
+     * from it (CFL-126). Two requests with the same Idempotency-Key then run one after the other, and the
+     * second one finds the card created by the first.
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT c FROM Card c WHERE c.id = :id")
+    Optional<Card> lockById(@Param("id") UUID id);
+
     /** The card check: one lookup on the UNIQUE index of pan_hash, never a decryption. */
     Optional<Card> findByPanHash(String panHash);
 

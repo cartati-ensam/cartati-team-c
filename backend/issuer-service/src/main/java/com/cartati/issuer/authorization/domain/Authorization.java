@@ -130,6 +130,19 @@ public class Authorization {
         return a;
     }
 
+    /**
+     * A reversal that arrived before its authorization (CFL-88): only the transactionId is known. The row
+     * takes the primary key, so the late authorization cannot be saved and reserves nothing.
+     */
+    public static Authorization reversedBeforeAuthorization(UUID transactionId, Instant now) {
+        Authorization a = new Authorization();
+        a.transactionId = transactionId;
+        a.status = AuthorizationStatus.ANNULEE;
+        a.createdAt = now;
+        a.updatedAt = now;
+        return a;
+    }
+
     /** OTP_REQUIRED -> AUTORISEE: the right code was typed, then the limits and balance are fine. */
     public void approve(UUID accountId, String authorizationCode, Instant now) {
         requireWaitingForOtp(AuthorizationStatus.AUTORISEE);
@@ -146,6 +159,20 @@ public class Authorization {
         this.accountId = accountId;
         this.refusalCode = refusalCode;
         this.updatedAt = now;
+    }
+
+    /** AUTORISEE | OTP_REQUIRED -> ANNULEE (CFL-88). The authorization code is kept. REFUSEE and ANNULEE are final. */
+    public void reverse(Instant now) {
+        if (status != AuthorizationStatus.AUTORISEE && status != AuthorizationStatus.OTP_REQUIRED) {
+            throw new IllegalStateException("Transition " + status + " -> ANNULEE not allowed");
+        }
+        this.status = AuthorizationStatus.ANNULEE;
+        this.updatedAt = now;
+    }
+
+    /** True for the marker of a reversal that arrived first: the only row without amount (V2 check). */
+    public boolean isReversedBeforeAuthorization() {
+        return status == AuthorizationStatus.ANNULEE && amountCents == null;
     }
 
     /** common.yaml: OTP_REQUIRED -> AUTORISEE | REFUSEE | ANNULEE. A final decision never changes. */

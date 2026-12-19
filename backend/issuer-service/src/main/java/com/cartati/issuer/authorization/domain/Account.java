@@ -133,6 +133,22 @@ public class Account {
     }
 
     /**
+     * A reversed payment (CFL-88): its reserved amount is available again, the balance never moved.
+     *
+     * @throws IllegalArgumentException if the amount is not positive or not in the account's currency
+     * @throws IllegalStateException    if less than this amount is reserved
+     */
+    public void release(Money amount) {
+        if (!amount.isPositive()) {
+            throw new IllegalArgumentException("A release must be positive");
+        }
+        if (amount.isGreaterThan(hold())) {
+            throw new IllegalStateException("Cannot release more than what is reserved");
+        }
+        holdCents = hold().minus(amount).amountMinor();   // refuses another currency
+    }
+
+    /**
      * Cash deposited at the counter (CFL-156): the balance goes up at once (no reservation, it is cash).
      *
      * @throws IllegalArgumentException if the amount is not positive or not in the account's currency

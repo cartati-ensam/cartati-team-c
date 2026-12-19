@@ -65,19 +65,44 @@ public class CardOperationPublisher {
         if (authorization.getCardId() == null) {
             return;
         }
+        record(CardOperationRecordedEvent.AUTHORIZATION, authorization, availableAfter(authorization));
+    }
+
+    /**
+     * A refusal because the account stayed locked by another payment (CFL-89). Its available money cannot be
+     * read without waiting for that same lock again: balanceAfterMinor is left out (optional in the contract).
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void refusedAccountBusy(Authorization authorization) {
+        if (authorization.getCardId() != null) {
+            record(CardOperationRecordedEvent.AUTHORIZATION, authorization, null);
+        }
+    }
+
+    /**
+     * An approved payment was cancelled and its money released (CFL-88): REVERSAL / ANNULEE, with the amount of
+     * the payment. Call it only then: a payment that reserved nothing has nothing to show as given back.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void authorizationReversed(Authorization authorization) {
+        record(CardOperationRecordedEvent.REVERSAL, authorization, availableAfter(authorization));
+    }
+
+    private void record(String type, Authorization authorization, Long balanceAfterMinor) {
+        AuthorizationStatus status = authorization.getStatus();
         Instant now = clock.instant();
         RefusalCode refusalCode = status == AuthorizationStatus.REFUSEE ? authorization.getRefusalCode() : null;
         CardOperationRecordedEvent event = new CardOperationRecordedEvent(
                 UUID.randomUUID(), CardOperationRecordedEvent.TYPE, CardOperationRecordedEvent.SCHEMA_VERSION,
                 authorization.getUpdatedAt(),
-                authorization.getTransactionId(),      // operationId = transactionId for an AUTHORIZATION
+                authorization.getTransactionId(),      // operationId = transactionId for AUTHORIZATION and REVERSAL
                 authorization.getTransactionId(),
-                CardOperationRecordedEvent.AUTHORIZATION,
+                type,
                 authorization.getCardId(), status, refusalCode,
                 authorization.getAmountCents(), authorization.getCurrency(), authorization.getMerchantId(),
-                availableAfter(authorization));
+                balanceAfterMinor);
         outbox.save(new OutboxEvent(event.eventId(), event.eventType(), toJson(event), now));
-        log.info("Événement {} ajouté à l'outbox : status={} eventId={}", event.eventType(), status,
+        log.info("Événement {} ajouté à l'outbox : type={} status={} eventId={}", event.eventType(), type, status,
                 event.eventId());
     }
 

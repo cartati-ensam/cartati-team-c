@@ -37,4 +37,15 @@ public interface DailySpendRepository extends JpaRepository<DailySpend, DailySpe
             DO UPDATE SET amount_cents = daily_spend.amount_cents + EXCLUDED.amount_cents
             """, nativeQuery = true)
     void addSpent(@Param("cardId") UUID cardId, @Param("day") LocalDate day, @Param("amount") long amountCents);
+
+    /**
+     * Takes a reversed amount back from the day it was spent (CFL-88), so a cancelled payment does not use
+     * the card's limits. Under the account lock. The database refuses a total below 0.
+     */
+    @Modifying
+    @Query(value = """
+            UPDATE daily_spend SET amount_cents = amount_cents - :amount
+            WHERE card_id = :cardId AND spend_date = :day
+            """, nativeQuery = true)
+    void removeSpent(@Param("cardId") UUID cardId, @Param("day") LocalDate day, @Param("amount") long amountCents);
 }

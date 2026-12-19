@@ -3,6 +3,7 @@ package com.cartati.issuer.authorization.service;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -11,12 +12,14 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cartati.common.money.Money;
 import com.cartati.issuer.authorization.client.CardServiceClient;
 import com.cartati.issuer.authorization.config.OtpProperties;
+import com.cartati.issuer.authorization.config.ResponseTimeProperties;
 import com.cartati.issuer.authorization.domain.Account;
 import com.cartati.issuer.authorization.domain.Authorization;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
@@ -63,6 +66,8 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  *      AUTORISEE + authorization code
  * 6. CFL-158, in the transaction of every FINAL decision (AUTORISEE / REFUSEE) on a known card:
  *      card.operation.recorded written to outbox_events, sent to card-service later by OutboxRelay
+ * 7. CFL-89, answer in under 2 s: a row locked by another payment for too long (lock-timeout, 500 ms)
+ *      -> everything rolled back, nothing reserved, refused BANQUE_INDISPONIBLE
  * </pre>
  *
  * Every decision, approval or refusal, is saved: a duplicate request gets the same answer.
@@ -87,6 +92,7 @@ public class AuthorizationService {
     private final AuthorizationCodeGenerator codeGenerator;
     private final OtpService otp;
     private final OtpProperties otpProperties;
+    private final String lockTimeout;
     private final TransactionTemplate transaction;
     private final Clock clock;
 
@@ -96,7 +102,8 @@ public class AuthorizationService {
                                 LedgerEntryRepository ledger, OtpChallengeRepository otpChallenges,
                                 CardOperationPublisher operations, CardServiceClient cardService,
                                 AuthorizationCodeGenerator codeGenerator, OtpService otp,
-                                OtpProperties otpProperties, TransactionTemplate transaction, Clock clock) {
+                                OtpProperties otpProperties, ResponseTimeProperties responseTime,
+                                TransactionTemplate transaction, Clock clock) {
         this.authorizations = authorizations;
         this.accounts = accounts;
         this.cardSnapshots = cardSnapshots;
@@ -108,6 +115,7 @@ public class AuthorizationService {
         this.codeGenerator = codeGenerator;
         this.otp = otp;
         this.otpProperties = otpProperties;
+        this.lockTimeout = responseTime.lockTimeout().toMillis() + "ms";
         this.transaction = transaction;
         this.clock = clock;
     }
@@ -127,11 +135,11 @@ public class AuthorizationService {
         try {
             card = cardService.verify(CardVerificationRequest.from(request));
         } catch (CardServiceUnavailableException e) {
-            return save(request, () -> refused(request, null, RefusalCode.BANQUE_INDISPONIBLE));
+            return save(request, null, () -> refused(request, null, RefusalCode.BANQUE_INDISPONIBLE));
         }
         Optional<RefusalCode> cardRefusal = CardCheckMapper.refusalFor(card.result());
         if (cardRefusal.isPresent()) {
-            return save(request, () -> refused(request, card, cardRefusal.get()));
+            return save(request, card, () -> refused(request, card, cardRefusal.get()));
         }
 
         // 3. online payment: ask for the one-time code first (simplified 3-D Secure)
@@ -140,7 +148,7 @@ public class AuthorizationService {
         }
 
         // 5. limits and balance (rules 3 and 4), under the account lock
-        return save(request, () -> newAuthorization(request, card, decideUnderLock(request, card)));
+        return save(request, card, () -> newAuthorization(request, card, decideUnderLock(request, card)));
     }
 
     /**
@@ -174,7 +182,7 @@ public class AuthorizationService {
         // CFL-84: kept encrypted, so its owner reads it in the app (GET /api/issuer/otp/pending)
         String codeEncrypted = otp.encrypt(request.transactionId(), code);
 
-        return persist(request, () -> {
+        return persist(request, card, () -> {
             Authorization saved = authorizations.saveAndFlush(Authorization.otpRequired(request.transactionId(),
                     card.cardId(), request.amountMinor(), request.currency(), request.merchantId(),
                     card.maskedPan(), now));
@@ -199,8 +207,13 @@ public class AuthorizationService {
         CardVerificationResponse checkedCard = card;
         RefusalCode refusal = cardRefusal;
 
-        Authorization decided = transaction.execute(status ->
-                checkOtpUnderLock(request, checkedCard, refusal));
+        Authorization decided;
+        try {
+            decided = inTransaction(() -> checkOtpUnderLock(request, checkedCard, refusal));
+        } catch (PessimisticLockingFailureException e) {
+            log.warn("Compte occupé par un autre paiement pendant plus de {} : refus", lockTimeout);
+            decided = inTransaction(() -> refuseWaitingForOtp(request.transactionId()));
+        }
         log.info("Décision : status={} refusalCode={}", decided.getStatus(), decided.getRefusalCode());
         return AuthorizationResponse.of(decided, clock.instant());
     }
@@ -224,6 +237,18 @@ public class AuthorizationService {
         }
         // CFL-158: same transaction. Nothing is written while the payment still waits for a code.
         operations.authorizationDecided(authorization);
+        return authorization;
+    }
+
+    /** The account stayed locked (CFL-89): the payment waiting for its code is refused, nothing was reserved. */
+    private Authorization refuseWaitingForOtp(UUID transactionId) {
+        Authorization authorization = authorizations.findByIdForUpdate(transactionId).orElseThrow();
+        if (authorization.getStatus() != AuthorizationStatus.OTP_REQUIRED) {
+            return authorization;   // decided meanwhile by another request: its answer stands
+        }
+        authorization.refuse(null, RefusalCode.BANQUE_INDISPONIBLE, clock.instant());
+        otpChallenges.findByTransactionId(transactionId).ifPresent(OtpChallenge::forgetCode);
+        operations.refusedAccountBusy(authorization);
         return authorization;
     }
 
@@ -307,7 +332,8 @@ public class AuthorizationService {
         }
 
         // rule 3: daily and monthly limits (UTC days)
-        LocalDate today = LocalDate.now(clock);
+        Instant now = clock.instant();   // one instant: the reversal finds the day of daily_spend from the DEBIT line
+        LocalDate today = LocalDate.ofInstant(now, ZoneOffset.UTC);
         long spentToday = dailySpend.findById(new DailySpend.Key(card.cardId(), today))
                 .map(DailySpend::getAmountCents)
                 .orElse(0L);
@@ -326,7 +352,7 @@ public class AuthorizationService {
         // The money is RESERVED (hold), the balance moves at the capture (other ticket).
         // A duplicate that got this far fails on UNIQUE (operation_id, entry_type) and rolls back.
         account.get().reserve(payment);
-        ledger.save(LedgerEntry.debit(card.accountId(), request.transactionId(), payment, clock.instant()));
+        ledger.save(LedgerEntry.debit(card.accountId(), request.transactionId(), payment, now));
         dailySpend.addSpent(card.cardId(), today, amount);
         log.info("Montant réservé sur le compte : {} centimes", amount);
         return Decision.approved(card.accountId(), codeGenerator.next());
@@ -360,23 +386,52 @@ public class AuthorizationService {
     // ── saving and duplicates ───────────────────────────────────────────────
 
     /** Saves one new decision in its own transaction and answers it. */
-    private AuthorizationResponse save(AuthorizationRequest request, Supplier<Authorization> decision) {
-        return persist(request, () -> authorizations.saveAndFlush(decision.get()));
+    private AuthorizationResponse save(AuthorizationRequest request, CardVerificationResponse card,
+                                       Supplier<Authorization> decision) {
+        return persist(request, card, () -> authorizations.saveAndFlush(decision.get()));
+    }
+
+    /** One transaction in which no wait for a locked row lasts longer than lock-timeout (CFL-89). */
+    private Authorization inTransaction(Supplier<Authorization> work) {
+        return transaction.execute(status -> {
+            authorizations.limitLockWait(lockTimeout);
+            return work.get();
+        });
     }
 
     /**
      * Runs the work in one transaction and answers the saved authorization. If the same transactionId
      * was saved at the same moment by another request (primary key violation), that stored decision wins:
      * this transaction rolls back, with its event (CFL-158), so a duplicate never sends a second one.
+     *
+     * A row locked for too long (CFL-89) rolls everything back too, then a refusal is saved. It names no
+     * account: authorizations.account_id is a foreign key, and checking it waits for that same lock.
      */
-    private AuthorizationResponse persist(AuthorizationRequest request, Supplier<Authorization> work) {
-        Authorization saved;
+    private AuthorizationResponse persist(AuthorizationRequest request, CardVerificationResponse card,
+                                          Supplier<Authorization> work) {
         try {
-            saved = transaction.execute(status -> {
+            return persistOnce(request, () -> {
                 Authorization decided = work.get();
                 operations.authorizationDecided(decided);   // nothing for OTP_REQUIRED or an unknown card
                 return decided;
             });
+        } catch (PessimisticLockingFailureException e) {
+            log.warn("Compte occupé par un autre paiement pendant plus de {} : refus", lockTimeout);
+            return persistOnce(request, () -> {
+                Authorization refused = authorizations.saveAndFlush(Authorization.refused(request.transactionId(),
+                        null, card == null ? null : card.cardId(), request.amountMinor(), request.currency(),
+                        request.merchantId(), card == null ? null : card.maskedPan(),
+                        RefusalCode.BANQUE_INDISPONIBLE, clock.instant()));
+                operations.refusedAccountBusy(refused);
+                return refused;
+            });
+        }
+    }
+
+    private AuthorizationResponse persistOnce(AuthorizationRequest request, Supplier<Authorization> work) {
+        Authorization saved;
+        try {
+            saved = inTransaction(work);
         } catch (DataIntegrityViolationException e) {
             Authorization winner = authorizations.findById(request.transactionId()).orElseThrow(() -> e);
             return replay(winner, request);
@@ -387,10 +442,10 @@ public class AuthorizationService {
 
     /** A known transactionId: the stored answer, or 409 if the business data differ. */
     private AuthorizationResponse replay(Authorization stored, AuthorizationRequest request) {
-        // a reversal arrived first: this late authorization is never accepted
-        if (stored.getStatus() == AuthorizationStatus.ANNULEE) {
-            log.info("Autorisation reçue après son annulation : réponse ANNULEE");
-            return AuthorizationResponse.of(stored, clock.instant());
+        // a reversal arrived first (CFL-88): this late authorization is refused. The stored row stays ANNULEE.
+        if (stored.isReversedBeforeAuthorization()) {
+            log.info("Autorisation reçue après son annulation : refus, rien n'est réservé");
+            return AuthorizationResponse.refusedAfterReversal(request.transactionId(), clock.instant());
         }
         if (!sameBusinessData(stored, request)) {
             log.warn("transactionId déjà utilisé avec d'autres données : 409");

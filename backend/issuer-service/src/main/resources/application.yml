@@ -12,6 +12,8 @@ spring:
     url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/issuer_db
     username: ${DB_USERNAME:issuer}
     password: ${DB_PASSWORD:change-me}
+    hikari:
+      connection-timeout: 500     # ms. No free connection: fail fast, the issuer answers in under 2 s (CFL-89)
   jpa:
     open-in-view: false
     hibernate:
@@ -59,6 +61,10 @@ cartati:
     connect-timeout: 2s
     read-timeout: 30s                              # evening batch: nobody is waiting
     load-balanced: true
+  # An authorization is answered in under 2 s (ADR-0002, CFL-89). See ResponseTimeProperties.
+  response-time:
+    budget: 2s                     # slower: a WARN in the logs
+    lock-timeout: 500ms            # account locked by another payment for longer: BANQUE_INDISPONIBLE
   # One-time code of online payments (CFL-81). See OtpProperties.
   otp:
     secret: ${OTP_HMAC_SECRET}     # no default on purpose: the service does not start without the key
@@ -91,6 +97,11 @@ management:
     web:
       exposure:
         include: health,info,prometheus
+  # How many answers took less than 0.5, 1 and 2 s (CFL-89): http_server_requests_seconds_bucket{uri,le}
+  metrics:
+    distribution:
+      slo:
+        http.server.requests: 500ms,1s,2s
   endpoint:
     health:
       probes:
