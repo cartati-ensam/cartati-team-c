@@ -256,7 +256,7 @@ Endpoints already wired (they exist today):
   - `token`: the token from CRD-06 (43 base64url characters, no `.`)
   - `nonce`: a new UUID for every QR code
   - `cryptogram` = HMAC-SHA256(key = `deviceId`, message = `token + ":" + nonce`), lowercase hexadecimal (rule of fraud-service, `CryptogramVerifier`)
-- **Payment:** the terminal (CFL-134, P1 Hanane) splits the text on `.` and sends `token`, `nonce` and `cryptogram`, channel `WALLET_QR`. The switch asks fraud-service `/api/tokens/resolve` (contract fraud-service.provides-to.switch-service.yaml).
+- **Payment:** the terminal (CFL-134, P2 Mohamed) splits the text on `.` and sends `token`, `nonce` and `cryptogram`, channel `WALLET_QR`. The switch asks fraud-service `/api/tokens/resolve` (contract fraud-service.provides-to.switch-service.yaml).
 - **Notes:**
   - Single use: fraud-service refuses a nonce seen twice (CFL-132). The 60 s countdown of the app is only for the screen.
   - Never the card number in the QR code.
