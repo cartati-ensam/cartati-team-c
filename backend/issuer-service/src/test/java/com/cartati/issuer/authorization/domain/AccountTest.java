@@ -127,6 +127,32 @@ class AccountTest {
     }
 
     @Test
+    void a_withdrawal_lowers_the_balance_and_never_takes_reserved_money() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(100_000));
+        account.reserve(Money.mad(30_000));
+
+        assertThatThrownBy(() -> account.withdraw(Money.mad(70_001))).isInstanceOf(IllegalStateException.class);
+        account.withdraw(Money.mad(70_000));
+
+        assertThat(account.balance()).isEqualTo(Money.mad(30_000));
+        assertThat(account.hold()).isEqualTo(Money.mad(30_000));
+        assertThat(account.available()).isEqualTo(Money.mad(0));
+    }
+
+    @Test
+    void a_withdrawal_must_be_positive_and_in_the_account_currency() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(1_000));
+
+        assertThatThrownBy(() -> account.withdraw(Money.mad(0))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.withdraw(Money.mad(-5))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> account.withdraw(Money.ofMinor(100, "EUR")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(account.balance()).isEqualTo(Money.mad(1_000));
+    }
+
+    @Test
     void a_new_account_is_not_closed() {
         assertThat(Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW).isClosed()).isFalse();
     }

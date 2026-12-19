@@ -45,6 +45,24 @@ class LedgerEntryTest {
     }
 
     @Test
+    void the_two_lines_of_a_top_up_share_the_operation_id_and_have_no_transaction() {
+        UUID source = UUID.randomUUID();
+        UUID prepaid = UUID.randomUUID();
+        UUID topup = UUID.randomUUID();
+
+        LedgerEntry out = LedgerEntry.topupDebit(source, topup, Money.mad(20_000), NOW);
+        LedgerEntry in = LedgerEntry.topup(prepaid, topup, Money.mad(20_000), NOW);
+
+        assertThat(out.getEntryType()).isEqualTo(LedgerEntryType.TOPUP_DEBIT);
+        assertThat(out.getAccountId()).isEqualTo(source);
+        assertThat(in.getEntryType()).isEqualTo(LedgerEntryType.TOPUP);
+        assertThat(in.getAccountId()).isEqualTo(prepaid);
+        assertThat(out.getOperationId()).isEqualTo(in.getOperationId()).isEqualTo(topup);
+        assertThat(out.getTransactionId()).isNull();
+        assertThat(in.getTransactionId()).isNull();
+    }
+
+    @Test
     void a_reversal_copies_its_debit() {
         LedgerEntry debit = LedgerEntry.debit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(20_000), NOW);
 

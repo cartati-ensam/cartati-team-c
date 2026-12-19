@@ -374,8 +374,9 @@ class IssuerSchemaMigrationTest {
     }
 
     private void insertTopup(UUID cardId, UUID accountId, String key) {
-        jdbc.update(
-                "INSERT INTO topups (card_id, account_id, amount_cents, idempotency_key) VALUES (?, ?, 5000, ?)",
-                cardId, accountId, key);
+        jdbc.update("""
+                INSERT INTO topups (card_id, account_id, source_account_id, amount_cents, currency, idempotency_key)
+                VALUES (?, ?, ?, 5000, 'MAD', ?)
+                """, cardId, accountId, insertAccount("CHECKING", 100_000L), key);
     }
 }

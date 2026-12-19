@@ -3,7 +3,6 @@ package com.cartati.issuer.authorization.messaging;
 import java.time.Instant;
 import java.util.UUID;
 
-import com.cartati.issuer.authorization.domain.AuthorizationStatus;
 import com.cartati.issuer.authorization.domain.RefusalCode;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
@@ -29,7 +28,7 @@ public record CardOperationRecordedEvent(
         UUID transactionId,
         String type,
         UUID cardId,
-        AuthorizationStatus status,
+        String status,
         RefusalCode refusalCode,
         Long amountMinor,
         String currency,
@@ -44,9 +43,15 @@ public record CardOperationRecordedEvent(
     /** Exchange of the issuing bank's events (topic, durable), declared here by its producer. */
     public static final String EXCHANGE = "issuer";
 
-    /** The operation type of a payment decision. REFUND and TOPUP come with their own tickets. */
+    /** The operation type of a payment decision. REFUND comes with its own ticket (CFL-110). */
     public static final String AUTHORIZATION = "AUTHORIZATION";
 
     /** The operation type of a cancelled payment, status ANNULEE (CFL-88). */
     public static final String REVERSAL = "REVERSAL";
+
+    /** The operation type of a prepaid card credited by its owner (CFL-121): no transactionId, no merchantId. */
+    public static final String TOPUP = "TOPUP";
+
+    /** The only status of a TOPUP. Not an AuthorizationStatus: a top-up is not a payment. */
+    public static final String CREDITEE = "CREDITEE";
 }

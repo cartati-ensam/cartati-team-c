@@ -100,6 +100,32 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         };
     }
 
+    /** 409: same Idempotency-Key, another top-up (CFL-121). */
+    @ExceptionHandler(TopUpConflictException.class)
+    public ProblemDetail handleTopUpConflict(TopUpConflictException ex) {
+        return problem(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT", "Identifiant déjà utilisé avec d'autres données",
+                "Idempotency-Key déjà utilisée pour une autre recharge (carte, compte source, montant ou devise)");
+    }
+
+    /** 422 for a business rule, 400 when the card or the source account is of the wrong kind (CFL-121). */
+    @ExceptionHandler(TopUpRefusedException.class)
+    public ProblemDetail handleTopUpRefused(TopUpRefusedException ex) {
+        return switch (ex.getReason()) {
+            case SOURCE_NOT_CHECKING -> problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Requête invalide",
+                    "Le compte source doit être un compte courant");
+            case CARD_NOT_PREPAID -> problem(HttpStatus.BAD_REQUEST, "VALIDATION_ERROR", "Requête invalide",
+                    "Seule une carte prépayée peut être rechargée");
+            case ACCOUNT_CLOSED -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "ACCOUNT_CLOSED", "Compte fermé",
+                    "Le compte source ou le compte de la carte est fermé");
+            case INSUFFICIENT_FUNDS -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "INSUFFICIENT_FUNDS",
+                    "Solde insuffisant", "Le montant disponible du compte source ne suffit pas");
+            case MAX_BALANCE_EXCEEDED -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "MAX_BALANCE_EXCEEDED",
+                    "Plafond de solde dépassé", "Le solde dépasserait le plafond de la carte prépayée");
+            case MAX_BALANCE_UNKNOWN -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "MAX_BALANCE_EXCEEDED",
+                    "Plafond de solde inconnu", "Le plafond de la carte prépayée n'est pas encore connu");
+        };
+    }
+
     /** 404: a card the issuer does not know (CFL-156). */
     @ExceptionHandler(CardNotFoundException.class)
     public ProblemDetail handleCardNotFound(CardNotFoundException ex) {
