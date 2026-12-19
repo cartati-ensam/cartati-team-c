@@ -74,7 +74,7 @@ cartati:
   # CFL-84: every minute, wipe the encrypted codes that expired without being used. See OtpCodeCleanup.
   otp-cleanup:
     enabled: true
-    every: 60s
+    every: PT60S                   # ISO 8601 or milliseconds: @Scheduled does not read "60s" (the app would not start)
   # RabbitMQ consumers: card.status.changed fills card_snapshots (the limits of the cards, CFL-157),
   # clearing.file.ready starts the reconciliation of the day (CFL-116).
   consumers:

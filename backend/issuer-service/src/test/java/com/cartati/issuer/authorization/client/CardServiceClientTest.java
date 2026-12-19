@@ -116,6 +116,17 @@ class CardServiceClientTest {
     }
 
     @Test
+    void a_card_service_absent_from_eureka_is_unavailable() {
+        // what Spring Cloud's load balancer throws when it knows no instance: not a RestClientException
+        CardServiceClient noInstance = new CardServiceClient(RestClient.builder().baseUrl("http://card-service")
+                .requestInterceptor((request, body, execution) -> {
+                    throw new IllegalStateException("No instances available for card-service");
+                }).build());
+
+        assertThatThrownBy(() -> noInstance.verify(request())).isInstanceOf(CardServiceUnavailableException.class);
+    }
+
+    @Test
     void a_server_error_is_unavailable() {
         behaviour = exchange -> reply(exchange, 500, "{\"code\":\"INTERNAL_ERROR\"}");
 
