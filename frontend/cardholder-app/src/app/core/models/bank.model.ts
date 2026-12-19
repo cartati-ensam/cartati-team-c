@@ -31,7 +31,7 @@ export interface Card {
   balanceMinor?: number;
   maxBalanceMinor?: number;
   kycLevel?: 'ANONYME' | 'VERIFIE';
-  /** Wallet token if the card was added to the wallet (CRD-06 / TOK-01). */
+  /** fraud-service token if this phone added the card to its wallet (CFL-133). */
   walletToken?: string;
 }
 
@@ -120,7 +120,7 @@ export interface VirtualCardReveal {
   expiry: string;
 }
 
-/** C-11b: one-time QR payload (TOK-01). */
+/** C-11b: one-time QR payload, CTI2.<token>.<nonce>.<cryptogram> (CFL-133). */
 export interface WalletQr {
   payload: string;
   expiresAt: string;

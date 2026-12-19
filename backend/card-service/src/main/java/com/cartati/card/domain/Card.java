@@ -129,6 +129,11 @@ public class Card {
         return panMasked;
     }
 
+    /** The encrypted number, only to decrypt it for the token vault (CFL-133). Never return it in a response. */
+    public byte[] getPanEncrypted() {
+        return panEncrypted;
+    }
+
     /** The CVV's HMAC, only to compare a CVV in the card check. Never return it in a response. */
     public String getCvvHmac() {
         return cvvHmac;

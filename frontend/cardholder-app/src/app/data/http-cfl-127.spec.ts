@@ -1,6 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { signal } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { AuthService } from '../core/auth/auth.service';
 import { Account, Card, Cardholder, VirtualCardReveal } from '../core/models/bank.model';
 import { HttpAgentApi } from './agent/agent.api';
 import { HttpClientApi, TopupResult } from './client/client.api';
@@ -16,7 +18,8 @@ describe('HTTP calls of CFL-127', () => {
 
   beforeEach(() => {
     TestBed.configureTestingModule({
-      providers: [HttpAgentApi, HttpClientApi, provideHttpClient(), provideHttpClientTesting()]
+      providers: [HttpAgentApi, HttpClientApi, provideHttpClient(), provideHttpClientTesting(),
+        { provide: AuthService, useValue: { session: signal({ userId: 'u1' }) } }]
     });
     agent = TestBed.inject(HttpAgentApi);
     client = TestBed.inject(HttpClientApi);

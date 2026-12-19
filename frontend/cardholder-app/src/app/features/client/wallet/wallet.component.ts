@@ -7,7 +7,7 @@ import { CardVisualComponent } from '../../../shared/ui/card-visual/card-visual.
 import { ToastService } from '../../../shared/ui/toast.service';
 import { ClientStore } from '../client-store';
 
-/** C-11 · Portefeuille mobile — /portefeuille (bonus). Token only, never the card number. card-service: CRD-06. */
+/** C-11 · Portefeuille mobile — /portefeuille (bonus). Token only, never the card number. card-service POST/DELETE /api/cards/{id}/wallet (CFL-133). */
 @Component({
   selector: 'app-wallet',
   standalone: true,
