@@ -18,7 +18,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
      * Reads the account and LOCKS its row (SELECT ... FOR UPDATE) until the end of the transaction.
      * Two payments on the same account at the same time: the second one waits for the first,
      * then reads the balance AFTER the first debit. So the same money is never spent twice.
-     * Must be called inside a @Transactional method, otherwise the lock is released at once.
+     * Must be called inside a transaction (TransactionTemplate): without one, the call fails (CFL-78).
      */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("SELECT a FROM Account a WHERE a.id = :id")
