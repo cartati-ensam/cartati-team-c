@@ -74,6 +74,32 @@ class IssuerOperationServiceTest {
     }
 
     @Test
+    void a_settled_payment_has_its_captured_amount_and_stays_on_the_day_it_was_approved() {   // CFL-159
+        UUID whole = UUID.randomUUID();
+        UUID partial = UUID.randomUUID();
+        Instant nextDay = NOON.plusSeconds(86_400);
+        entry(whole, whole, "DEBIT", 15_000, NOON);
+        entry(whole, whole, "CAPTURE", 15_000, nextDay);
+        entry(partial, partial, "DEBIT", 20_000, NOON);
+        entry(partial, partial, "CAPTURE", 15_000, nextDay);
+        entry(partial, partial, "RELEASE", 5_000, nextDay);
+
+        assertThat(operations.findByDayOrOperationIds(DAY, List.of())).containsExactlyInAnyOrder(
+                new IssuerOperation(whole, whole, Kind.PAYMENT, 15_000),
+                new IssuerOperation(partial, partial, Kind.PAYMENT, 15_000));
+        assertThat(operations.findByDayOrOperationIds(DAY.plusDays(1), List.of())).isEmpty();
+    }
+
+    @Test
+    void a_payment_released_because_never_captured_is_left_out() {   // CFL-159
+        UUID released = UUID.randomUUID();
+        entry(released, released, "DEBIT", 15_000, NOON);
+        entry(released, released, "RELEASE", 15_000, NOON);
+
+        assertThat(operations.findByDayOrOperationIds(DAY, List.of(released))).isEmpty();
+    }
+
+    @Test
     void the_day_is_a_utc_day_from_midnight_to_midnight() {
         UUID first = UUID.randomUUID();
         UUID last = UUID.randomUUID();

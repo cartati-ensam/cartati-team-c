@@ -83,6 +83,28 @@ public class LedgerEntry {
         return entry;
     }
 
+    /** The final debit of a payment (CFL-159), at most what its DEBIT line reserved. One per payment. */
+    public static LedgerEntry capture(LedgerEntry debit, Money captured, Instant now) {
+        return endOf(debit, LedgerEntryType.CAPTURE, captured, now);
+    }
+
+    /** Reserved money that will not be captured (CFL-159): all of the DEBIT line, or the rest of a partial capture. */
+    public static LedgerEntry release(LedgerEntry debit, Money amount, Instant now) {
+        return endOf(debit, LedgerEntryType.RELEASE, amount, now);
+    }
+
+    private static LedgerEntry endOf(LedgerEntry debit, LedgerEntryType type, Money amount, Instant now) {
+        if (debit.entryType != LedgerEntryType.DEBIT) {
+            throw new IllegalArgumentException("Only a DEBIT can be captured or released");
+        }
+        if (amount.amountMinor() > debit.amountCents) {
+            throw new IllegalArgumentException("Not more than the reserved amount");
+        }
+        LedgerEntry entry = withoutTransaction(type, debit.accountId, debit.operationId, amount, now);
+        entry.transactionId = debit.transactionId;
+        return entry;
+    }
+
     /**
      * Money given back by a merchant (CFL-110): operation_id = refundId, transaction_id = the payment.
      * A payment can have several of them. The reconciliation compares them with the clearing file.

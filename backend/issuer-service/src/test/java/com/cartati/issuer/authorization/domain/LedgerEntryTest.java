@@ -101,6 +101,26 @@ class LedgerEntryTest {
     }
 
     @Test
+    void a_capture_and_a_release_keep_the_ids_of_the_payment_and_never_exceed_it() {   // CFL-159
+        LedgerEntry debit = LedgerEntry.debit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(200), NOW);
+
+        LedgerEntry capture = LedgerEntry.capture(debit, Money.mad(150), NOW);
+        LedgerEntry release = LedgerEntry.release(debit, Money.mad(50), NOW);
+
+        assertThat(capture.getEntryType()).isEqualTo(LedgerEntryType.CAPTURE);
+        assertThat(release.getEntryType()).isEqualTo(LedgerEntryType.RELEASE);
+        for (LedgerEntry line : java.util.List.of(capture, release)) {
+            assertThat(line.getAccountId()).isEqualTo(debit.getAccountId());
+            assertThat(line.getOperationId()).isEqualTo(debit.getTransactionId());
+            assertThat(line.getTransactionId()).isEqualTo(debit.getTransactionId());
+        }
+        assertThatThrownBy(() -> LedgerEntry.capture(debit, Money.mad(201), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> LedgerEntry.release(capture, Money.mad(1), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
     void a_deposit_line_is_always_positive() {
         assertThatThrownBy(() -> LedgerEntry.deposit(UUID.randomUUID(), UUID.randomUUID(), Money.mad(0), NOW))
                 .isInstanceOf(IllegalArgumentException.class);

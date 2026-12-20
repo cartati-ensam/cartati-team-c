@@ -75,6 +75,12 @@ cartati:
   otp-cleanup:
     enabled: true
     every: PT60S                   # ISO 8601 or milliseconds: @Scheduled does not read "60s" (the app would not start)
+  # End of the reservations (CFL-159). See HoldProperties and HoldService.
+  issuer:
+    hold-expiry: ${ISSUER_HOLD_EXPIRY:7d}   # never captured after this time: the money is given back (demo: 5m)
+    hold-release:
+      enabled: true
+      every: PT60S                 # ISO 8601 or milliseconds, like otp-cleanup.every
   # RabbitMQ consumers: card.status.changed fills card_snapshots (the limits of the cards, CFL-157),
   # clearing.file.ready starts the reconciliation of the day (CFL-116).
   consumers:

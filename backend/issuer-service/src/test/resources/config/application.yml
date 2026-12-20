@@ -23,3 +23,7 @@ cartati:
   # No background cleanup of expired OTP codes: OtpCodeCleanupTest calls it itself.
   otp-cleanup:
     enabled: false
+  # No background release of old reservations: HoldServiceTest calls it itself.
+  issuer:
+    hold-release:
+      enabled: false

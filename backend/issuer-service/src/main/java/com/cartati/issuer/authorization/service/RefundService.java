@@ -40,13 +40,15 @@ import com.cartati.issuer.authorization.repository.LedgerEntryRepository;
  *     payment unknown                                  -> 404
  *     payment not AUTORISEE                            -> 409 INVALID_STATUS_TRANSITION
  *     other currency                                   -> 400
- *     refunds already made + amount above the payment  -> 409 REFUND_EXCEEDS_PAYMENT
+ *     refunds already made + amount above the payment  -> 409 REFUND_EXCEEDS_PAYMENT (the captured amount, if any)
  *     lock the account;  CLOSED                        -> 409 ACCOUNT_CLOSED
  *     balance + amount, ledger REFUND (operation_id = refundId), event REFUND / REMBOURSEE
  * </pre>
  *
  * The ledger line is the record of the refund: no other table. The amount is checked by the merchant module too;
  * this second check means a mistake elsewhere can never create money here.
+ *
+ * <p>Accepted before and after the capture (CFL-159): a captured payment stays AUTORISEE here.
  *
  * <p>Not changed by a refund: the authorization (stays AUTORISEE), the hold (the money of the payment itself), and
  * daily_spend (the purchase took place, unlike a reversed one). The maximum balance of a prepaid card does not
@@ -125,7 +127,11 @@ public class RefundService {
         if (!request.currency().equals(payment.getCurrency())) {
             throw refused(Reason.OTHER_CURRENCY, transactionId);
         }
-        long refundable = payment.getAmountCents() - ledger.sumRefunded(transactionId);
+        // CFL-159: once captured, at most what the merchant really received
+        long paid = ledger.findByOperationIdAndEntryType(transactionId, LedgerEntryType.CAPTURE)
+                .map(LedgerEntry::getAmountCents)
+                .orElse(payment.getAmountCents());
+        long refundable = paid - ledger.sumRefunded(transactionId);
         if (request.amountMinor() > refundable) {
             throw refused(Reason.EXCEEDS_PAYMENT, transactionId);
         }
