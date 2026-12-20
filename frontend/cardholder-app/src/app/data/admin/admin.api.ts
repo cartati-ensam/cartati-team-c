@@ -4,7 +4,7 @@ import { Observable, map } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 import { Role, UserDisplayStatus, UserProfile, displayStatus } from '../../core/models/auth.model';
-import { demoTempPassword } from '../../core/format';
+import { demoTempPassword, yesterdayUtc } from '../../core/format';
 import { missingEndpoint } from '../missing-endpoint';
 import { MockBank } from '../mock-bank';
 import { mockDelay, mockError } from '../mock-delay';
@@ -31,7 +31,29 @@ export interface CreatedUser { user: UserProfile; temporaryPassword: string }
 
 export interface UserCounts { clients: number; agents: number; admins: number; locked: number }
 
-/** Admin space (role ADMIN): user-service (platform, P7 Mouad). */
+export type DiscrepancyKind = 'MISSING_AT_CLEARING' | 'MISSING_AT_ISSUER' | 'AMOUNT_MISMATCH';
+
+/** An amount is absent on the side where the operation is missing. */
+export interface Discrepancy {
+  transactionId: string;
+  operationId: string;
+  type: 'CAPTURE' | 'REFUND';
+  kind: DiscrepancyKind;
+  clearingAmountMinor?: number;
+  issuerAmountMinor?: number;
+  status: 'OPEN' | 'RESOLVED';
+}
+
+/** ReconciliationReport of contracts/issuer-service.provides-to.cardholder-app.yaml (CFL-118). */
+export interface ReconciliationReport {
+  date: string;
+  status: 'RUNNING' | 'COMPLETED' | 'FAILED';
+  matchedCount: number;
+  mismatchCount: number;
+  discrepancies: Discrepancy[];
+}
+
+/** Admin space (role ADMIN): user-service (platform) and issuer-service, module reconciliation (P7 Mouad). */
 export abstract class AdminApi {
   abstract counts(): Observable<UserCounts>;
   abstract users(query: UserQuery): Observable<Page<UserProfile>>;
@@ -40,6 +62,8 @@ export abstract class AdminApi {
   abstract block(id: string): Observable<UserProfile>;
   abstract unblock(id: string): Observable<UserProfile>;
   abstract resetPassword(id: string): Observable<CreatedUser>;
+  /** @param date YYYY-MM-DD; 404 when this day is not reconciled */
+  abstract reconciliationReport(date: string): Observable<ReconciliationReport>;
 }
 
 @Injectable()
@@ -85,6 +109,11 @@ export class HttpAdminApi extends AdminApi {
   resetPassword(id: string): Observable<CreatedUser> {
     // TODO(MISSING-ENDPOINT: USR-03)
     return missingEndpoint('USR-03', `POST /api/users/${id}/reset-password`);
+  }
+
+  /** Exists: GET /api/reconciliation/reports/{date} (issuer-service, CFL-118) */
+  reconciliationReport(date: string): Observable<ReconciliationReport> {
+    return this.http.get<ReconciliationReport>(`${environment.gatewayBaseUrl}/api/reconciliation/reports/${date}`);
   }
 }
 
@@ -163,6 +192,23 @@ export class MockAdminApi extends AdminApi {
     u.password = temporaryPassword;
     u.mustChangePassword = true;
     return mockDelay({ user: this.strip(u), temporaryPassword }, 900);
+  }
+
+  /** Yesterday: one discrepancy of each kind. The day before: FAILED. Older: all match. Later: no report. */
+  reconciliationReport(date: string): Observable<ReconciliationReport> {
+    const yesterday = yesterdayUtc();
+    if (date > yesterday) {
+      return mockError(404, 'NOT_FOUND', 'Aucune réconciliation pour cette date');
+    }
+    if (date === yesterday) {
+      return mockDelay<ReconciliationReport>({ date, status: 'COMPLETED', matchedCount: 128, mismatchCount: 3, discrepancies: [
+        { transactionId: '5d1c7a90-0000-4000-8000-000000000001', operationId: '5d1c7a90-0000-4000-8000-000000000001', type: 'CAPTURE', kind: 'AMOUNT_MISMATCH', clearingAmountMinor: 18900, issuerAmountMinor: 18000, status: 'OPEN' },
+        { transactionId: '7be20f13-0000-4000-8000-000000000002', operationId: '7be20f13-0000-4000-8000-000000000002', type: 'CAPTURE', kind: 'MISSING_AT_CLEARING', issuerAmountMinor: 4200, status: 'OPEN' },
+        { transactionId: '9c44e6d8-0000-4000-8000-000000000003', operationId: '2c1d4e8b-0000-4000-8000-000000000004', type: 'REFUND', kind: 'MISSING_AT_ISSUER', clearingAmountMinor: 7500, status: 'OPEN' }
+      ] });
+    }
+    const failed = date === yesterdayUtc(new Date(Date.now() - 86400000));
+    return mockDelay<ReconciliationReport>({ date, status: failed ? 'FAILED' : 'COMPLETED', matchedCount: failed ? 0 : 117, mismatchCount: 0, discrepancies: [] });
   }
 
   private update(id: string, change: (u: UserProfile) => void): Observable<UserProfile> {

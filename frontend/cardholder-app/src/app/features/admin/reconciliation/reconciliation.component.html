@@ -1,0 +1,40 @@
+<app-bo-topbar title="Réconciliation" sub="Administration">
+  <span class="role-tag role-ADMIN">ADMIN</span>
+  <label class="field" style="height:42px;border-radius:999px">
+    <span class="lbl" style="margin:0">Date</span>
+    <input type="date" [value]="date()" [max]="lastDay" (change)="setDate($any($event.target).value)">
+  </label>
+</app-bo-topbar>
+
+@if (error(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+@if (notFound()) { <div class="info-box" role="status">Aucun rapport pour cette date : la réconciliation n’a pas encore eu lieu.</div> }
+@if (report()?.status === 'FAILED') { <div class="err-box" role="alert">La réconciliation de cette date a échoué : les écarts ne sont pas connus.</div> }
+
+<div class="grid-auto" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr))">
+  <div class="glass kpi col" style="gap:4px"><span class="muted" style="font-size:13px">Réconciliation</span><span class="n">{{ report() ? statusLabel(report()!) : '—' }}</span></div>
+  <div class="glass kpi col" style="gap:4px"><span class="muted" style="font-size:13px">Opérations concordantes</span><span class="num n">{{ report()?.status === 'COMPLETED' ? report()!.matchedCount : '—' }}</span></div>
+  <div class="glass kpi col" style="gap:4px"><span class="muted" style="font-size:13px">Écarts</span><span class="num n">{{ report()?.status === 'COMPLETED' ? report()!.mismatchCount : '—' }}</span></div>
+</div>
+
+@if (loading() || report()?.status === 'COMPLETED') {
+  <section class="glass" style="padding:8px 10px 12px">
+    <div style="overflow-x:auto"><table class="dt">
+      <thead><tr><th>Opération</th><th>Type</th><th>Écart</th><th class="r">Montant compensation</th><th class="r">Montant émetteur</th><th>Statut</th></tr></thead>
+      <tbody>
+        @for (d of report()?.discrepancies ?? []; track d.type + d.operationId) {
+          <tr>
+            <td class="num" [title]="d.operationId">{{ reference(d) }}@if (d.type === 'REFUND') { <div class="muted" style="font-size:12px" [title]="d.transactionId">du paiement {{ payment(d) }}</div> }</td>
+            <td>{{ d.type === 'REFUND' ? 'Remboursement' : 'Paiement' }}</td>
+            <td><span class="badge {{ kind(d).badge }}">{{ kind(d).label }}</span></td>
+            <td class="num r">{{ d.clearingAmountMinor | mad }}</td>
+            <td class="num r">{{ d.issuerAmountMinor | mad }}</td>
+            <td><span class="badge {{ d.status === 'OPEN' ? 'b-att' : 'b-aut' }}">{{ d.status === 'OPEN' ? 'Ouvert' : 'Résolu' }}</span></td>
+          </tr>
+        } @empty {
+          @if (loading()) { @for (i of [1, 2, 3]; track i) { <tr><td colspan="6"><div class="skel" style="height:22px"></div></td></tr> } }
+          @else { <tr><td colspan="6" class="muted">Aucun écart : toutes les opérations concordent.</td></tr> }
+        }
+      </tbody>
+    </table></div>
+  </section>
+}
