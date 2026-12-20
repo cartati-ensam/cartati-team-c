@@ -59,6 +59,7 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  *      right code                             -> decide (5)
  * 5. Decision, in ONE short transaction:
  *      lock the account (SELECT ... FOR UPDATE)
+ *      account closed                         -> CARTE_BLOQUEE (CFL-123)
  *      single-use virtual card that already paid  -> CARTE_EXPIREE (CFL-129)
  *      payment in another currency than the account -> SOLDE_INSUFFISANT
  *      daily / monthly limits                 -> PLAFOND_DEPASSE
@@ -325,6 +326,12 @@ public class AuthorizationService {
             log.warn("Compte introuvable pour cardId={} : refus", card.cardId());
             // saved WITHOUT the account id: authorizations.account_id must point to an existing account
             return Decision.refused(null, RefusalCode.BANQUE_INDISPONIBLE);
+        }
+
+        // CFL-123: a closed prepaid account pays nothing, even if card-service has not closed the card yet
+        if (account.get().isClosed()) {
+            log.info("Compte fermé : refus (cardId={})", card.cardId());
+            return Decision.refused(card.accountId(), RefusalCode.CARTE_BLOQUEE);
         }
 
         // CFL-129: under the account lock, so of two payments at the same moment only the first one pays.

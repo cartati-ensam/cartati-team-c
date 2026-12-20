@@ -130,6 +130,16 @@ public class LedgerEntry {
         return withoutTransaction(LedgerEntryType.TOPUP_DEBIT, sourceAccountId, topupId, amount, now);
     }
 
+    /** The balance of a prepaid account leaving it at its closing (CFL-123): operation_id = that account. */
+    public static LedgerEntry closurePayout(UUID closedAccountId, Money amount, Instant now) {
+        return withoutTransaction(LedgerEntryType.CLOSURE_PAYOUT, closedAccountId, closedAccountId, amount, now);
+    }
+
+    /** The same money received by a current account of the same holder (CFL-123). */
+    public static LedgerEntry closureCredit(UUID targetAccountId, UUID closedAccountId, Money amount, Instant now) {
+        return withoutTransaction(LedgerEntryType.CLOSURE_CREDIT, targetAccountId, closedAccountId, amount, now);
+    }
+
     private static LedgerEntry withoutTransaction(LedgerEntryType type, UUID accountId, UUID operationId,
                                                   Money amount, Instant now) {
         if (!amount.isPositive()) {

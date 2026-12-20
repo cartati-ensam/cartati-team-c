@@ -13,8 +13,11 @@ package com.cartati.issuer.authorization.domain;
  *   <li>TOPUP: money added to a prepaid card (operation_id = topups.id, CFL-121).</li>
  *   <li>TOPUP_DEBIT: the same money taken from the current account (same operation_id). Not in the clearing file.</li>
  *   <li>DEPOSIT: cash brought to the counter (operation_id = deposits.id, CFL-156). Not in the clearing file.</li>
+ *   <li>CLOSURE_PAYOUT: the balance of a prepaid account paid out when it is closed (operation_id = that account,
+ *       CFL-123). CLOSURE_CREDIT: the same money received by a current account (same operation_id). Not in the
+ *       clearing file.</li>
  * </ul>
  */
 public enum LedgerEntryType {
-    DEBIT, REVERSAL, CAPTURE, RELEASE, REFUND, TOPUP, TOPUP_DEBIT, DEPOSIT
+    DEBIT, REVERSAL, CAPTURE, RELEASE, REFUND, TOPUP, TOPUP_DEBIT, DEPOSIT, CLOSURE_PAYOUT, CLOSURE_CREDIT
 }

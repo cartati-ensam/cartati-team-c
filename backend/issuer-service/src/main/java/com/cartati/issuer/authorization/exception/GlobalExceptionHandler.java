@@ -150,6 +150,24 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem;
     }
 
+    /** 409 or 422: the prepaid account cannot be closed (CFL-123). Nothing was paid out. */
+    @ExceptionHandler(AccountClosureRefusedException.class)
+    public ProblemDetail handleClosureRefused(AccountClosureRefusedException ex) {
+        return switch (ex.getReason()) {
+            case ACCOUNT_NOT_PREPAID -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "ACCOUNT_NOT_PREPAID",
+                    "Compte non prépayé", "Seul un compte prépayé se ferme ainsi");
+            case HOLD_PENDING -> problem(HttpStatus.CONFLICT, "HOLD_PENDING", "Paiement en attente",
+                    "Un paiement n'est pas encore encaissé : réessayez plus tard");
+            case ACCOUNT_CLOSED -> problem(HttpStatus.CONFLICT, "ACCOUNT_CLOSED", "Compte fermé",
+                    "Le compte est déjà fermé");
+            case TARGET_NOT_SAME_OWNER -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "TARGET_NOT_SAME_OWNER",
+                    "Compte d'un autre client", "Le compte qui reçoit le solde doit être au même client");
+            case TARGET_NOT_ALLOWED -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "TARGET_NOT_ALLOWED",
+                    "Compte de versement refusé",
+                    "Le compte qui reçoit le solde doit être un autre compte courant ouvert, dans la même devise");
+        };
+    }
+
     /** 404: a card the issuer does not know (CFL-156). */
     @ExceptionHandler(CardNotFoundException.class)
     public ProblemDetail handleCardNotFound(CardNotFoundException ex) {

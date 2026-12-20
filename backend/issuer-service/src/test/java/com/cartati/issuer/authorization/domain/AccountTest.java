@@ -181,6 +181,30 @@ class AccountTest {
     }
 
     @Test
+    void closing_pays_out_the_whole_balance_once() {   // CFL-123
+        Account account = Account.open(OWNER, AccountType.PREPAID, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(300));
+
+        assertThat(account.closeAndPayOut()).isEqualTo(Money.mad(300));
+
+        assertThat(account.balance()).isEqualTo(Money.mad(0));
+        assertThat(account.isClosed()).isTrue();
+        assertThatThrownBy(account::closeAndPayOut).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> account.deposit(Money.mad(1))).isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void an_account_with_a_payment_not_captured_cannot_be_closed() {
+        Account account = Account.open(OWNER, AccountType.PREPAID, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(300));
+        account.reserve(Money.mad(100));
+
+        assertThatThrownBy(account::closeAndPayOut).isInstanceOf(IllegalStateException.class);
+        assertThat(account.balance()).isEqualTo(Money.mad(300));
+        assertThat(account.isClosed()).isFalse();
+    }
+
+    @Test
     void a_new_account_is_not_closed() {
         assertThat(Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW).isClosed()).isFalse();
     }

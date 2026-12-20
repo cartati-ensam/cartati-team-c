@@ -203,6 +203,25 @@ public class Account {
         balanceCents = balance().minus(amount).amountMinor();   // refuses another currency
     }
 
+    /**
+     * Closing a prepaid account (CFL-123): the whole balance leaves, the account is CLOSED for good.
+     *
+     * @return what is paid out, zero for an empty account
+     * @throws IllegalStateException if already closed, or if money is still reserved by a payment
+     */
+    public Money closeAndPayOut() {
+        if (isClosed()) {
+            throw new IllegalStateException("Already closed");
+        }
+        if (hold().isPositive()) {
+            throw new IllegalStateException("A payment is not captured yet");
+        }
+        Money paidOut = balance();
+        balanceCents = 0;
+        status = AccountStatus.CLOSED;
+        return paidOut;
+    }
+
     public boolean isClosed() {
         return status == AccountStatus.CLOSED;
     }
