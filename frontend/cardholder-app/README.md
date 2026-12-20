@@ -7,7 +7,7 @@ It holds the three spaces of the issuing bank (one bank, BIN `497010`):
 |---|---|---|---|
 | Porteur (mobile-first) | `CLIENT` | `/accueil`, `/cartes`, `/cartes/:id`, `/cartes/:id/plafonds`, `/cartes/:id/recharger`, `/cartes/virtuelle/nouvelle`, `/cartes/virtuelle/revelation`, `/operations`, `/operations/:id`, `/securite/otp`, `/portefeuille`, `/portefeuille/:id/qr`, `/profil` | C-01 … C-12, C-11b |
 | Agent (back-office) | `AGENT` (an `ADMIN` can open it too) | `/agent`, `/agent/clients`, `/agent/clients/nouveau`, `/agent/clients/:id` | G-01 … G-05 |
-| Admin (back-office) | `ADMIN` | `/admin/utilisateurs`, `/admin/utilisateurs/nouveau`, `/admin/utilisateurs/:id` | D-01 … D-03 |
+| Admin (back-office) | `ADMIN` | `/admin/utilisateurs`, `/admin/utilisateurs/nouveau`, `/admin/utilisateurs/:id`, `/admin/reconciliation` | D-01 … D-04 |
 | Common | all | `/login`, `/premiere-connexion`, `/403`, `/404` + session-expired modal | S-01, S-01M, S-02 … S-05 |
 
 Not part of the Maven build: CI runs `npm ci`, `npm run build` and `npm test` in `.github/workflows/frontend-cardholder-app.yml`.

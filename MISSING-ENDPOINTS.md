@@ -1,6 +1,6 @@
 # Missing endpoints: cardholder-app
 
-The cardholder app has three spaces: client (C-01 to C-12), agent (G-01 to G-05) and admin (D-01 to D-03). These screens need the endpoints below, and no backend exposes them yet.
+The cardholder app has three spaces: client (C-01 to C-12), agent (G-01 to G-05) and admin (D-01 to D-04). These screens need the endpoints below, and no backend exposes them yet.
 
 How the frontend handles them today:
 
@@ -41,6 +41,7 @@ Endpoints already wired (they exist today):
 - `POST /api/issuer/accounts`, `POST /api/issuer/accounts/{accountId}/deposits` (issuer-service, CFL-75 and CFL-156; wired in G-03 and G-04 by CFL-127; see ISS-01 and ISS-04 below)
 - `POST /api/issuer/prepaid/{cardId}/topup` (issuer-service, CFL-121; wired in C-10 by CFL-127; see ISS-03 below)
 - `POST` / `DELETE /api/cards/{cardId}/wallet` (card-service, CFL-133; the QR code is built on the phone, no endpoint; see CRD-06 and TOK-01 below)
+- `GET /api/reconciliation/reports/{date}` (issuer-service, module reconciliation, CFL-118: the discrepancies of one day, ADMIN only; wired in D-04)
 
 ---
 

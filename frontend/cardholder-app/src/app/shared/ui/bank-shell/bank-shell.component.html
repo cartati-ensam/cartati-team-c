@@ -8,6 +8,7 @@
       <span class="sep"></span>
       <a routerLink="/admin/utilisateurs" [class.on-bank]="active('/admin/utilisateurs')" aria-label="Utilisateurs" title="Utilisateurs"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><circle cx="12" cy="10" r="3"/><path d="M7.5 17a5 5 0 0 1 9 0"/></svg></a>
       <a routerLink="/admin/utilisateurs/nouveau" routerLinkActive="on-bank" aria-label="Créer un agent ou un admin" title="Créer un agent ou un admin"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.3-8 11-4.6-1.7-8-6-8-11V5z"/><path d="M12 8v6M9 11h6"/></svg></a>
+      <a routerLink="/admin/reconciliation" routerLinkActive="on-bank" aria-label="Réconciliation" title="Réconciliation"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/></svg></a>
     }
     <span style="height:30px"></span>
     <a role="button" tabindex="0" (click)="auth.logout()" (keydown.enter)="auth.logout()" aria-label="Se déconnecter" title="Se déconnecter"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg></a>

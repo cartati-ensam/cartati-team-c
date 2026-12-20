@@ -54,7 +54,7 @@ export const routes: Routes = [
     ]
   },
 
-  // Admin back-office (D-01 … D-03)
+  // Admin back-office (D-01 … D-04)
   {
     path: 'admin',
     loadComponent: bank,
@@ -63,7 +63,8 @@ export const routes: Routes = [
       { path: '', pathMatch: 'full', redirectTo: 'utilisateurs' },
       { path: 'utilisateurs', loadComponent: () => import('./features/admin/users/users.component').then((m) => m.UsersComponent), title: 'Utilisateurs · CARTATI' },
       { path: 'utilisateurs/nouveau', loadComponent: () => import('./features/admin/new-staff/new-staff.component').then((m) => m.NewStaffComponent), title: 'Créer un agent · CARTATI' },
-      { path: 'utilisateurs/:id', loadComponent: () => import('./features/admin/user-file/user-file.component').then((m) => m.UserFileComponent), title: 'Fiche utilisateur · CARTATI' }
+      { path: 'utilisateurs/:id', loadComponent: () => import('./features/admin/user-file/user-file.component').then((m) => m.UserFileComponent), title: 'Fiche utilisateur · CARTATI' },
+      { path: 'reconciliation', loadComponent: () => import('./features/admin/reconciliation/reconciliation.component').then((m) => m.ReconciliationComponent), title: 'Réconciliation · CARTATI' }
     ]
   },
 

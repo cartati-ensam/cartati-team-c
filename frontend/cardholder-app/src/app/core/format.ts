@@ -105,6 +105,11 @@ export function longFrDate(d = new Date()): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** "2027-01-15": the last day with a clearing file. UTC, like the business days of the switch. */
+export function yesterdayUtc(now = new Date()): string {
+  return new Date(now.getTime() - 86400000).toISOString().slice(0, 10);
+}
+
 export function txReference(id: string, prefix = 'TX'): string {
   return `${prefix}-${id.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 }

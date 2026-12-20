@@ -9,6 +9,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.cartati.issuer.reconciliation.domain.RecordType;
+import com.cartati.issuer.reconciliation.dto.ReconciliationReport.Discrepancy;
+import com.cartati.issuer.reconciliation.dto.ReconciliationReport.DiscrepancyStatus;
+import com.cartati.issuer.reconciliation.dto.ReconciliationReport.Kind;
+import com.cartati.issuer.reconciliation.dto.ReconciliationReport.Status;
 
 /**
  * The tables of the reconciliation (migration V100). Plain SQL, no JPA entity: thousands of lines are
@@ -21,6 +25,10 @@ public class ReconciliationRepository {
 
     /** One line to compare, from the clearing file or from the issuer. */
     public record OperationRow(UUID transactionId, UUID operationId, RecordType type, long amountCents) {
+    }
+
+    /** The run of one day, without its lines. */
+    public record RunRow(UUID id, Status status, int matchedCount, int mismatchCount) {
     }
 
     private final JdbcTemplate jdbc;
@@ -104,6 +112,29 @@ public class ReconciliationRepository {
                        ON i.operation_id = c.operation_id AND i.record_type = c.record_type
                 WHERE c.amount_cents IS DISTINCT FROM i.amount_cents
                 """, runId, runId);
+    }
+
+    public Optional<RunRow> findRun(LocalDate day) {
+        return jdbc.query("SELECT id, status, matched_count, mismatch_count FROM recon_runs WHERE run_date = ?",
+                (row, n) -> new RunRow(row.getObject("id", UUID.class), Status.valueOf(row.getString("status")),
+                        row.getInt("matched_count"), row.getInt("mismatch_count")),
+                day).stream().findFirst();
+    }
+
+    /** The report of the run, always in the same order. */
+    public List<Discrepancy> findDiscrepancies(UUID runId) {
+        return jdbc.query("""
+                SELECT transaction_id, operation_id, record_type, kind,
+                       clearing_amount_cents, issuer_amount_cents, status
+                FROM discrepancies WHERE run_id = ? ORDER BY kind, operation_id, record_type
+                """,
+                (row, n) -> new Discrepancy(row.getObject("transaction_id", UUID.class),
+                        row.getObject("operation_id", UUID.class),
+                        RecordType.valueOf(row.getString("record_type")), Kind.valueOf(row.getString("kind")),
+                        row.getObject("clearing_amount_cents", Long.class),   // null when missing on this side
+                        row.getObject("issuer_amount_cents", Long.class),
+                        DiscrepancyStatus.valueOf(row.getString("status"))),
+                runId);
     }
 
     /** Remembers a consumed event (processed_events is shared with the authorization module). */

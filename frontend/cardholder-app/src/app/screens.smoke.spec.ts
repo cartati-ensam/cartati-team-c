@@ -7,6 +7,7 @@ import { provideData } from './data/data.providers';
 import { MockBank } from './data/mock-bank';
 import { UserFileComponent } from './features/admin/user-file/user-file.component';
 import { NewStaffComponent } from './features/admin/new-staff/new-staff.component';
+import { ReconciliationComponent } from './features/admin/reconciliation/reconciliation.component';
 import { UsersComponent } from './features/admin/users/users.component';
 import { AgentDashboardComponent } from './features/agent/agent-dashboard/agent-dashboard.component';
 import { ClientFileComponent } from './features/agent/client-file/client-file.component';
@@ -91,7 +92,8 @@ describe('Screens smoke test (mock data)', () => {
     ['G-04 fiche client', ClientFileComponent, { id: SALMA_HOLDER }, ['Salma Alaoui', 'Compte courant', 'Cartes', "Déposer de l'argent", 'Émettre une carte', '497010******1234'], AGENT, 'AGENT'],
     ['D-01 utilisateurs', UsersComponent, {}, ['Utilisateurs', 'Comptes verrouillés', 'Rachid Amrani', 'AGENT'], ADMIN, 'ADMIN'],
     ['D-02 créer agent', NewStaffComponent, {}, ['Créer un agent ou un admin', 'Qui peut créer qui ?'], ADMIN, 'ADMIN'],
-    ['D-03 fiche utilisateur', UserFileComponent, { id: LOCKED }, ['Salim Berrada', 'Verrouillé', '5 / 5', 'Déverrouiller', 'Réinitialiser le mot de passe'], ADMIN, 'ADMIN']
+    ['D-03 fiche utilisateur', UserFileComponent, { id: LOCKED }, ['Salim Berrada', 'Verrouillé', '5 / 5', 'Déverrouiller', 'Réinitialiser le mot de passe'], ADMIN, 'ADMIN'],
+    ['D-04 réconciliation', ReconciliationComponent, {}, ['Réconciliation', '128', 'Montants différents', 'Absente de la compensation', 'Absente chez l’émetteur'], ADMIN, 'ADMIN']
   ];
 
   for (const [name, type, inputs, expected, userId, role, setup] of cases) {
