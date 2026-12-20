@@ -20,7 +20,6 @@ import com.cartati.issuer.reconciliation.dto.ClearingLine;
 import com.cartati.issuer.reconciliation.exception.InvalidClearingFileException;
 import com.cartati.issuer.reconciliation.messaging.ClearingFileReadyEvent;
 import com.cartati.issuer.reconciliation.repository.ReconciliationRepository;
-import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.MatchCounts;
 import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.OperationRow;
 
 /**
@@ -29,12 +28,12 @@ import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.Ope
  * <pre>
  *   1. day already COMPLETED          -> nothing to do (the event may be published again)
  *   2. download and check the file    -> outside any transaction: no database connection held meanwhile
- *   3. ONE transaction: take the run, store both sides, compare, COMPLETED
+ *   3. ONE transaction: take the run, store both sides, compare, write the report, COMPLETED
  * </pre>
  *
  * Can be run again safely: step 3 is all or nothing, so a failure leaves only a FAILED run without any line,
- * and the next delivery of the event starts it again. The counts say how many operations differ; the detail
- * of each difference (table discrepancies) comes with CFL-117.
+ * and the next delivery of the event starts it again. The report (CFL-117) is the table discrepancies: one row
+ * per operation missing on one side or with another amount; mismatch_count is its number of rows.
  */
 @Service
 public class ReconciliationService {
@@ -95,10 +94,11 @@ public class ReconciliationService {
         runs.saveIssuerRecords(runId, issuerOperations.findByDayOrOperationIds(file.businessDate(), operationIds)
                 .stream().map(ReconciliationService::toRow).toList());
 
-        MatchCounts counts = runs.match(runId);
-        runs.complete(runId, counts);
+        int matched = runs.countMatched(runId);
+        int mismatched = runs.saveDiscrepancies(runId);
+        runs.complete(runId, matched, mismatched);
         log.info("Réconciliation {} : {} opérations concordantes, {} en écart",
-                file.fileId(), counts.matched(), counts.mismatched());
+                file.fileId(), matched, mismatched);
         return Outcome.COMPLETED;
     }
 

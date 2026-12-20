@@ -23,10 +23,6 @@ public class ReconciliationRepository {
     public record OperationRow(UUID transactionId, UUID operationId, RecordType type, long amountCents) {
     }
 
-    /** matched: same operation, same amount. mismatched: missing on one side, or another amount. */
-    public record MatchCounts(int matched, int mismatched) {
-    }
-
     private final JdbcTemplate jdbc;
 
     public ReconciliationRepository(JdbcTemplate jdbc) {
@@ -52,9 +48,9 @@ public class ReconciliationRepository {
                 """, UUID.class, day).stream().findFirst();
     }
 
-    public void complete(UUID runId, MatchCounts counts) {
+    public void complete(UUID runId, int matched, int mismatched) {
         jdbc.update("UPDATE recon_runs SET status = 'COMPLETED', matched_count = ?, mismatch_count = ? WHERE id = ?",
-                counts.matched(), counts.mismatched(), runId);
+                matched, mismatched, runId);
     }
 
     /** Leaves a trace of the failure. A COMPLETED day is never changed. */
@@ -73,15 +69,41 @@ public class ReconciliationRepository {
         insert("issuer_records", runId, rows);
     }
 
-    /** Compares the two sides of a run on (operation_id, record_type). */
-    public MatchCounts match(UUID runId) {
+    /** How many operations of the run are on both sides, on (operation_id, record_type), with the same amount. */
+    public int countMatched(UUID runId) {
         return jdbc.queryForObject("""
-                SELECT count(*) FILTER (WHERE c.amount_cents = i.amount_cents) AS matched,
-                       count(*) FILTER (WHERE c.amount_cents IS DISTINCT FROM i.amount_cents) AS mismatched
+                SELECT count(*)
+                FROM clearing_records c
+                JOIN issuer_records i ON i.run_id = c.run_id
+                                     AND i.operation_id = c.operation_id AND i.record_type = c.record_type
+                WHERE c.run_id = ? AND c.amount_cents = i.amount_cents
+                """, Integer.class, runId);
+    }
+
+    /**
+     * Writes the report of the run (CFL-117): one OPEN discrepancy per operation missing on one side, or present
+     * on both with different amounts. FULL JOIN keeps the operations of both sides; a missing side is NULL.
+     *
+     * @return the number of discrepancies written
+     */
+    public int saveDiscrepancies(UUID runId) {
+        return jdbc.update("""
+                INSERT INTO discrepancies (run_id, transaction_id, operation_id, record_type, kind,
+                                           clearing_amount_cents, issuer_amount_cents)
+                SELECT COALESCE(c.run_id, i.run_id),
+                       COALESCE(c.transaction_id, i.transaction_id),
+                       COALESCE(c.operation_id, i.operation_id),
+                       COALESCE(c.record_type, i.record_type),
+                       CASE WHEN c.id IS NULL THEN 'MISSING_AT_CLEARING'
+                            WHEN i.id IS NULL THEN 'MISSING_AT_ISSUER'
+                            ELSE 'AMOUNT_MISMATCH' END,
+                       c.amount_cents,
+                       i.amount_cents
                 FROM (SELECT * FROM clearing_records WHERE run_id = ?) c
                 FULL JOIN (SELECT * FROM issuer_records WHERE run_id = ?) i
                        ON i.operation_id = c.operation_id AND i.record_type = c.record_type
-                """, (row, n) -> new MatchCounts(row.getInt("matched"), row.getInt("mismatched")), runId, runId);
+                WHERE c.amount_cents IS DISTINCT FROM i.amount_cents
+                """, runId, runId);
     }
 
     /** Remembers a consumed event (processed_events is shared with the authorization module). */
