@@ -62,4 +62,11 @@ public class PrepaidCard {
     public Instant getClosedAt() {
         return closedAt;
     }
+
+    /** CFL-123: the balance was paid out by issuer-service. The first closing date is kept. */
+    public void markClosed(Instant now) {
+        if (closedAt == null) {
+            closedAt = now;
+        }
+    }
 }

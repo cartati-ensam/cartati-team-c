@@ -53,6 +53,7 @@
             <td style="text-align:right">
               @if (effective(c) === 'ACTIVE') { <button type="button" class="btn btn-ghost sm" (click)="modal.set({ card: c })">Bloquer</button> }
               @if (c.status === 'BLOCKED') { <button type="button" class="btn btn-ghost sm" [disabled]="busy()" (click)="unblock(c)">Débloquer</button> }
+              @if (canClose(c)) { <button type="button" class="btn btn-ghost sm" (click)="openClosing(c)">Clôturer</button> }
             </td>
           </tr>
         } @empty { <tr><td colspan="7" class="muted">Aucune carte. Utilisez « Émettre une carte ».</td></tr> }
@@ -122,6 +123,19 @@
         @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
         <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
           <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="blockClient()">@if (busy()) { <span class="spin"></span> } Bloquer le client</button></div>
+      }
+
+      @if (closingOf(m); as c) {
+        <span class="muted" style="font-size:14px;line-height:1.5">La carte <b class="num" style="color:var(--a900)">{{ c.maskedPan }}</b> sera clôturée <b>définitivement</b>, avec ses cartes virtuelles. Le solde du compte prépayé@if (accountOf(c); as a) { (<b class="num" style="color:var(--a900)">{{ mad(a.balanceMinor) }}</b>) } est rendu au client.</span>
+        <label class="col" style="gap:6px"><span class="lbl">Remboursement du solde</span><span class="field">
+          <select [value]="payoutTo()" (change)="payoutTo.set($any($event.target).value)" style="border:0;background:transparent;font:inherit;font-size:15px;width:100%;outline:0">
+            @for (a of currentAccounts(); track a.id) { <option [value]="a.id">Virement sur le compte courant · ••• {{ a.number.slice(-4) }}</option> }
+            <option value="">En espèces, au guichet</option>
+          </select></span></label>
+        <span class="muted" style="font-size:12px">Si un paiement de la carte n'est pas encore débité, la banque refuse la clôture : réessayez plus tard.</span>
+        @if (modalError(); as e) { <div class="err-box" role="alert">{{ e }}</div> }
+        <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+          <button type="button" class="btn btn-danger" [disabled]="busy()" (click)="closePrepaid(c)">@if (busy()) { <span class="spin"></span> } Clôturer et rembourser</button></div>
       }
 
       @if (cardOf(m); as c) {

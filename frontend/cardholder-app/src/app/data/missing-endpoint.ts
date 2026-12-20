@@ -25,7 +25,10 @@ const CODE_MESSAGES: Record<string, string> = {
   ACCOUNT_CLOSED: 'Ce compte est fermé.',
   CARD_NOT_ACTIVE: 'La carte doit être active (ni bloquée ni en opposition).',
   IDEMPOTENCY_KEY_REUSED: 'Cette demande a déjà été envoyée avec d\'autres données. Recommencez.',
-  IDEMPOTENCY_CONFLICT: 'Cette demande a déjà été envoyée avec d\'autres données. Recommencez.'
+  IDEMPOTENCY_CONFLICT: 'Cette demande a déjà été envoyée avec d\'autres données. Recommencez.',
+  HOLD_PENDING: 'Un paiement de cette carte n\'est pas encore débité : la carte ne peut pas être clôturée maintenant. Réessayez plus tard.',
+  ISSUER_UNAVAILABLE: 'La banque ne répond pas : la carte n\'est pas clôturée. Réessayez.',
+  CARD_NOT_PREPAID: 'Seule une carte prépayée se clôture avec remboursement du solde.'
 };
 
 /** Human message for any error coming out of a data service. */

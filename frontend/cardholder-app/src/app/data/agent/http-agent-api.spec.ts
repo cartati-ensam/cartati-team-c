@@ -65,4 +65,20 @@ describe('card-service calls of CFL-155', () => {
       bounds: { dailyMinMinor: 10000, dailyMaxMinor: 5000000, monthlyMinMinor: 20000, monthlyMaxMinor: 20000000 } });
     expect(limits?.bounds).toEqual({ dailyMin: 10000, dailyMax: 5000000, monthlyMin: 20000, monthlyMax: 20000000 });
   });
+
+  it('closePrepaidCard() posts the target account, or nothing for cash (CFL-123)', () => {
+    const closed = { card: { id: 'c1', status: 'CLOSED' }, paidOutMinor: 12345, payout: 'TRANSFER', targetAccountId: 'a2', closedAt: '2026-12-20T16:00:00Z' };
+    let paid: number | undefined;
+    agent.closePrepaidCard('c1', 'a2').subscribe((r) => (paid = r.paidOutMinor));
+    const transfer = http.expectOne(`${api}/cards/c1/close`);
+    expect(transfer.request.method).toBe('POST');
+    expect(transfer.request.body).toEqual({ targetAccountId: 'a2' });
+    transfer.flush(closed);
+    expect(paid).toBe(12345);
+
+    agent.closePrepaidCard('c1').subscribe();
+    const cash = http.expectOne(`${api}/cards/c1/close`);
+    expect(cash.request.body).toEqual({});
+    cash.flush({ ...closed, payout: 'CASH', targetAccountId: undefined });
+  });
 });
