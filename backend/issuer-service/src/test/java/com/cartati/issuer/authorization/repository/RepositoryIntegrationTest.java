@@ -27,6 +27,8 @@ import com.cartati.issuer.authorization.domain.Account;
 import com.cartati.issuer.authorization.domain.DailySpend;
 import com.cartati.issuer.authorization.domain.OtpChallenge;
 
+import jakarta.persistence.TransactionRequiredException;
+
 /**
  * The repositories on a real PostgreSQL: the account lock (two payments at the
  * same time cannot both read the same balance), the sums used by the limits (rule 3)
@@ -49,6 +51,7 @@ class RepositoryIntegrationTest {
     private static final Instant NOW = Instant.parse("2027-02-14T10:00:00Z");
 
     @Autowired AccountRepository accounts;
+    @Autowired AuthorizationRepository authorizations;
     @Autowired DailySpendRepository dailySpend;
     @Autowired OtpChallengeRepository otpChallenges;
     @Autowired TransactionTemplate tx;
@@ -82,6 +85,17 @@ class RepositoryIntegrationTest {
         releaseFirst.countDown();
         first.get(10, TimeUnit.SECONDS);
         assertThat(second.get(10, TimeUnit.SECONDS)).isEqualTo(10_000L);
+    }
+
+    /** CFL-78: a forgotten transaction is an error, never a lock that protects nothing. */
+    @Test
+    void locking_without_a_transaction_is_refused() {
+        UUID accountId = insertAccount(10_000L);
+
+        assertThatThrownBy(() -> accounts.findByIdForUpdate(accountId))
+                .hasRootCauseInstanceOf(TransactionRequiredException.class);
+        assertThatThrownBy(() -> authorizations.findByIdForUpdate(UUID.randomUUID()))
+                .hasRootCauseInstanceOf(TransactionRequiredException.class);
     }
 
     @Test
