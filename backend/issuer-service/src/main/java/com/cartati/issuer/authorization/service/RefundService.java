@@ -15,6 +15,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import com.cartati.common.money.Money;
 import com.cartati.issuer.authorization.config.ResponseTimeProperties;
 import com.cartati.issuer.authorization.domain.Account;
+import com.cartati.issuer.authorization.domain.AccountClosure;
 import com.cartati.issuer.authorization.domain.Authorization;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
 import com.cartati.issuer.authorization.domain.LedgerEntry;
@@ -26,6 +27,7 @@ import com.cartati.issuer.authorization.exception.RefundConflictException;
 import com.cartati.issuer.authorization.exception.RefundRefusedException;
 import com.cartati.issuer.authorization.exception.RefundRefusedException.Reason;
 import com.cartati.issuer.authorization.messaging.CardOperationPublisher;
+import com.cartati.issuer.authorization.repository.AccountClosureRepository;
 import com.cartati.issuer.authorization.repository.AccountRepository;
 import com.cartati.issuer.authorization.repository.AuthorizationRepository;
 import com.cartati.issuer.authorization.repository.LedgerEntryRepository;
@@ -41,9 +43,17 @@ import com.cartati.issuer.authorization.repository.LedgerEntryRepository;
  *     payment not AUTORISEE                            -> 409 INVALID_STATUS_TRANSITION
  *     other currency                                   -> 400
  *     refunds already made + amount above the payment  -> 409 REFUND_EXCEEDS_PAYMENT (the captured amount, if any)
- *     lock the account;  CLOSED                        -> 409 ACCOUNT_CLOSED
+ *     lock the account;  CLOSED                        -> see "closed account" below
  *     balance + amount, ledger REFUND (operation_id = refundId), event REFUND / REMBOURSEE
  * </pre>
+ *
+ * <p>The state of the CARD does not matter: an expired or closed virtual card has no account of its own, it pays
+ * from the account of its parent card, and the money goes back there (CFL-130).
+ *
+ * <p>Closed account (CFL-130): a prepaid account closed by card-service (CFL-123), maybe the parent of a virtual
+ * card. If its balance was moved to a current account (account_closures, TRANSFER), the refund goes to that account,
+ * locked after the closed one: the money still reaches the same holder. Paid out in cash, or closed without a
+ * record: 409 ACCOUNT_CLOSED, nothing credited, the money stays with the merchant.
  *
  * The ledger line is the record of the refund: no other table. The amount is checked by the merchant module too;
  * this second check means a mistake elsewhere can never create money here.
@@ -64,17 +74,20 @@ public class RefundService {
 
     private final AuthorizationRepository authorizations;
     private final AccountRepository accounts;
+    private final AccountClosureRepository closures;
     private final LedgerEntryRepository ledger;
     private final CardOperationPublisher operations;
     private final TransactionTemplate transaction;
     private final Clock clock;
     private final String lockTimeout;
 
+    @SuppressWarnings("java:S107")
     public RefundService(AuthorizationRepository authorizations, AccountRepository accounts,
-                         LedgerEntryRepository ledger, CardOperationPublisher operations,
+                         AccountClosureRepository closures, LedgerEntryRepository ledger, CardOperationPublisher operations,
                          TransactionTemplate transaction, Clock clock, ResponseTimeProperties responseTime) {
         this.authorizations = authorizations;
         this.accounts = accounts;
+        this.closures = closures;
         this.ledger = ledger;
         this.operations = operations;
         this.transaction = transaction;
@@ -137,7 +150,9 @@ public class RefundService {
         }
         Account account = accounts.findByIdForUpdate(payment.getAccountId()).orElseThrow();
         if (account.isClosed()) {
-            throw refused(Reason.ACCOUNT_CLOSED, transactionId);
+            account = accountItWasMovedTo(account).orElseThrow(() -> refused(Reason.ACCOUNT_CLOSED, transactionId));
+            log.info("Compte du paiement fermé : remboursement versé sur le compte qui a reçu son solde (accountId={})",
+                    account.getId());
         }
 
         Money amount = Money.ofMinor(request.amountMinor(), request.currency());
@@ -148,6 +163,14 @@ public class RefundService {
                 LedgerEntry.refund(account.getId(), transactionId, request.refundId(), amount, now));
         operations.paymentRefunded(payment, refund, account);
         log.info("Remboursement crédité : refundId={} montant={} centimes", request.refundId(), amount.amountMinor());
+    }
+
+    /** CFL-130: the open current account that received the balance of this closed account, locked. */
+    private Optional<Account> accountItWasMovedTo(Account closed) {
+        return closures.findById(closed.getId())
+                .filter(closure -> closure.getPayout() == AccountClosure.Payout.TRANSFER)
+                .flatMap(closure -> accounts.findByIdForUpdate(closure.getTargetAccountId()))
+                .filter(target -> !target.isClosed());
     }
 
     private Optional<LedgerEntry> findRefund(UUID refundId) {
