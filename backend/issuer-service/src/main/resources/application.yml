@@ -61,6 +61,7 @@ cartati:
     connect-timeout: 2s
     read-timeout: 30s                              # evening batch: nobody is waiting
     load-balanced: true
+    access-token: ${CLEARING_ACCESS_TOKEN}         # same value as switch-service. No default on purpose, like the OTP keys
   # An authorization is answered in under 2 s (ADR-0002, CFL-89). See ResponseTimeProperties.
   response-time:
     budget: 2s                     # slower: a WARN in the logs

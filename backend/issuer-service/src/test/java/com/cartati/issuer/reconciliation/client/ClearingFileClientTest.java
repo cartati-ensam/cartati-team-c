@@ -29,6 +29,7 @@ import com.sun.net.httpserver.HttpServer;
 /** The download against a FAKE switch-service (the small HTTP server of Java): no Docker, no real switch. */
 class ClearingFileClientTest {
 
+    private static final String TOKEN = "test-only-clearing-token-0123456789";
     private static final String PATH = "/api/clearing/files/2027-01-15";
     /** Spaces, new line and accent: they must arrive untouched, or the SHA-256 would change. */
     private static final byte[] FILE = "{ \"fileId\" :  \"CLR-20270115\",\r\n \"note\": \"é\" }\n"
@@ -39,6 +40,7 @@ class ClearingFileClientTest {
     private HttpServer fakeSwitch;
     private volatile HttpHandler behaviour;
     private volatile String requested;
+    private volatile String authorization;
 
     @BeforeEach
     void startFakeSwitch() throws IOException {
@@ -46,6 +48,7 @@ class ClearingFileClientTest {
         fakeSwitch.createContext("/", exchange -> {
             calls.incrementAndGet();
             requested = exchange.getRequestMethod() + " " + exchange.getRequestURI();
+            authorization = exchange.getRequestHeaders().getFirst("Authorization");
             try (exchange) {
                 behaviour.handle(exchange);
             }
@@ -65,6 +68,15 @@ class ClearingFileClientTest {
 
         assertThat(client().download(PATH)).isEqualTo(FILE);
         assertThat(requested).isEqualTo("GET " + PATH);
+    }
+
+    @Test
+    void the_shared_token_is_sent_to_the_switch() {   // without it the switch answers 401
+        behaviour = answer(200, FILE);
+
+        client().download(PATH);
+
+        assertThat(authorization).isEqualTo("Bearer " + TOKEN);
     }
 
     @ParameterizedTest
@@ -130,7 +142,7 @@ class ClearingFileClientTest {
     private ClearingFileClient client() {
         SwitchServiceProperties properties = new SwitchServiceProperties(
                 "http://localhost:" + fakeSwitch.getAddress().getPort(),
-                Duration.ofMillis(500), Duration.ofMillis(500), false);
+                Duration.ofMillis(500), Duration.ofMillis(500), false, TOKEN);
         return new ClearingFileClient(SwitchServiceClientConfig.configure(RestClient.builder(), properties).build());
     }
 
