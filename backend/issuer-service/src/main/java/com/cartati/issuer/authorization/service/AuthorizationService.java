@@ -59,6 +59,7 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  *      right code                             -> decide (5)
  * 5. Decision, in ONE short transaction:
  *      lock the account (SELECT ... FOR UPDATE)
+ *      single-use virtual card that already paid  -> CARTE_EXPIREE (CFL-129)
  *      payment in another currency than the account -> SOLDE_INSUFFISANT
  *      daily / monthly limits                 -> PLAFOND_DEPASSE
  *      available money (balance - hold)       -> SOLDE_INSUFFISANT
@@ -73,6 +74,15 @@ import com.cartati.issuer.authorization.repository.OtpChallengeRepository;
  * Every decision, approval or refusal, is saved: a duplicate request gets the same answer.
  * The card-service call is made BEFORE any transaction, so nothing is locked while waiting
  * for the network. A payment is never accepted when something is unknown.
+ *
+ * <p>CFL-129, a virtual card that expires during an authorization: its LAST card check decides. Valid at that
+ * check, the payment goes on even if the card expires a moment later; the stored decision is answered again to
+ * a retry of the same transactionId, without a new check. A new transactionId is checked again: CARTE_EXPIREE.
+ * An online payment is checked again with its code (step 4): a card expired while the code was typed is refused.
+ *
+ * <p>CFL-129, a single-use virtual card: card-service marks it used only when it reads the event of the approval,
+ * so two payments at the same moment are both "OK" there. The account lock puts them in a row, and the second one
+ * sees the first approval: CARTE_EXPIREE. A refused payment does not use the card.
  * The one-time code is never logged nor stored in clear: its hash checks it, and an encrypted copy lets its
  * owner read it in the app until the payment is decided (CFL-84, PendingOtpService).
  */
@@ -315,6 +325,13 @@ public class AuthorizationService {
             log.warn("Compte introuvable pour cardId={} : refus", card.cardId());
             // saved WITHOUT the account id: authorizations.account_id must point to an existing account
             return Decision.refused(null, RefusalCode.BANQUE_INDISPONIBLE);
+        }
+
+        // CFL-129: under the account lock, so of two payments at the same moment only the first one pays.
+        // The payment waiting for its code has no authorization code yet: it never counts against itself.
+        if (card.isSingleUse() && authorizations.wasEverApprovedWith(card.cardId())) {
+            log.info("Carte virtuelle à usage unique déjà utilisée (cardId={}) : refus", card.cardId());
+            return Decision.refused(card.accountId(), RefusalCode.CARTE_EXPIREE);
         }
 
         // an account only pays in its own currency: it holds nothing in another one

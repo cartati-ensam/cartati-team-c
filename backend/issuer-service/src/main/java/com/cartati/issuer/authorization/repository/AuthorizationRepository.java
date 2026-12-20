@@ -29,6 +29,17 @@ public interface AuthorizationRepository extends JpaRepository<Authorization, UU
     Optional<Authorization> findByIdForUpdate(@Param("transactionId") UUID transactionId);
 
     /**
+     * Was a payment ever approved with this card (CFL-129)? Also true once that payment is reversed, captured or
+     * refunded: a single-use card stays used (contract with card-service). An approved payment always keeps its
+     * authorization code, a refused one or one still waiting for its code never has one.
+     */
+    @Query("""
+            SELECT count(a) > 0 FROM Authorization a
+            WHERE a.cardId = :cardId AND a.authorizationCode IS NOT NULL
+            """)
+    boolean wasEverApprovedWith(@Param("cardId") UUID cardId);
+
+    /**
      * Until the end of THIS transaction, a wait for a locked row fails after this time instead of lasting
      * for ever (CFL-89). Same as SET LOCAL lock_timeout: the connection goes back to the pool unchanged, so
      * the reconciliation module and the reversals keep their normal waits.
