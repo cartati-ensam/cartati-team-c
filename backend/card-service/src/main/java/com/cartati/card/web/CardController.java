@@ -20,9 +20,11 @@ import com.cartati.card.dto.AddToWalletRequest;
 import com.cartati.card.domain.CardStatus;
 import com.cartati.card.dto.CardLimitsResponse;
 import com.cartati.card.dto.CardResponse;
+import com.cartati.card.dto.ClosePrepaidCardRequest;
 import com.cartati.card.dto.CreateVirtualCardRequest;
 import com.cartati.card.dto.IssueCardRequest;
 import com.cartati.card.dto.IssuedCardResponse;
+import com.cartati.card.dto.PrepaidClosureResponse;
 import com.cartati.card.dto.StatusChangeRequest;
 import com.cartati.card.dto.UpdateLimitsRequest;
 import com.cartati.card.dto.VirtualCardResponse;
@@ -31,6 +33,7 @@ import com.cartati.card.exception.VirtualCardRefusedException;
 import com.cartati.card.service.CallerIdentity;
 import com.cartati.card.service.CardControlService;
 import com.cartati.card.service.CardService;
+import com.cartati.card.service.PrepaidClosureService;
 import com.cartati.card.service.VirtualCardService;
 import com.cartati.card.service.WalletService;
 
@@ -47,14 +50,17 @@ public class CardController {
     private final VirtualCardService virtualCards;
     private final LimitsProperties limitsProperties;
     private final WalletService wallet;
+    private final PrepaidClosureService prepaidClosure;
 
     public CardController(CardService cards, CardControlService control, VirtualCardService virtualCards,
-                          LimitsProperties limitsProperties, WalletService wallet) {
+                          LimitsProperties limitsProperties, WalletService wallet,
+                          PrepaidClosureService prepaidClosure) {
         this.cards = cards;
         this.control = control;
         this.virtualCards = virtualCards;
         this.limitsProperties = limitsProperties;
         this.wallet = wallet;
+        this.prepaidClosure = prepaidClosure;
     }
 
     /**
@@ -162,6 +168,20 @@ public class CardController {
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
         wallet.remove(id, Caller.from(userId, roles));
         return ResponseEntity.noContent().build();
+    }
+
+    /**
+     * Closes a PREPAID card and pays out its balance (CFL-123): to a current account (targetAccountId), or in cash
+     * at the counter (no body). AGENT or ADMIN only. The bank first, the card after: refused by the bank (409
+     * HOLD_PENDING: a payment not captured yet) or no answer (503), the card stays usable. Idempotent.
+     */
+    @PostMapping("/{id}/close")
+    public PrepaidClosureResponse closePrepaid(@PathVariable UUID id,
+            @RequestBody(required = false) ClosePrepaidCardRequest request,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        UUID target = request == null ? null : request.targetAccountId();
+        return PrepaidClosureResponse.from(prepaidClosure.close(id, target, Caller.from(userId, roles)));
     }
 
     private static UUID idempotencyKey(String header) {

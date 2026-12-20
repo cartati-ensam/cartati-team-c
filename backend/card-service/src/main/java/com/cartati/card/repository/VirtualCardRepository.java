@@ -25,4 +25,8 @@ public interface VirtualCardRepository extends JpaRepository<VirtualCard, UUID> 
             ORDER BY v.validUntil
             """)
     List<UUID> findExpiredCardIds(@Param("now") Instant now, @Param("statuses") Collection<CardStatus> statuses);
+
+    /** The virtual cards created from one card: closed with it when a prepaid card is closed (CFL-123). */
+    @Query("SELECT v.cardId FROM VirtualCard v WHERE v.parentCardId = :parentCardId")
+    List<UUID> findCardIdsByParentCardId(@Param("parentCardId") UUID parentCardId);
 }

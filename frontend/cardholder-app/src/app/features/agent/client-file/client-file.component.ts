@@ -11,11 +11,12 @@ import { BoTopbarComponent } from '../../../shared/ui/bo-topbar/bo-topbar.compon
 import { ToastService } from '../../../shared/ui/toast.service';
 import { holderStatus } from '../holder-status';
 
-type Modal = null | 'issue' | 'deposit' | 'block-client' | { card: Card };
+type Modal = null | 'issue' | 'deposit' | 'block-client' | { card: Card } | { closing: Card };
 
 /**
  * G-04 · Fiche client — /agent/clients/:id, with G-05 · Émettre une carte (modal).
- * Exists: GET /api/cardholders/{id} + /cards, POST /api/cards/{id}/block|unblock, GET /api/cards/{id}/limits.
+ * Exists: GET /api/cardholders/{id} + /cards, POST /api/cards/{id}/block|unblock, GET /api/cards/{id}/limits,
+ * POST /api/cards/{id}/close (CFL-123: close a prepaid card, its balance paid out in cash or to a current account).
  * Missing: accounts of a holder ISS-02, block client by an AGENT (USR-02 notes).
  */
 @Component({
@@ -47,6 +48,8 @@ export class ClientFileComponent implements OnInit {
   protected readonly daily = signal('5 000');
   protected readonly monthly = signal('20 000');
   protected readonly amount = signal('');
+  /** Closing a prepaid card: '' = cash at the counter, else the id of the current account that receives the balance. */
+  protected readonly payoutTo = signal('');
   protected readonly accountsNote = signal('Ouvrez un compte pour pouvoir émettre une carte.');
 
   protected readonly st = computed(() => holderStatus(this.file()?.holder ?? { status: 'ACTIVE' }));
@@ -59,6 +62,7 @@ export class ClientFileComponent implements OnInit {
     if (m === 'issue') { return this.issued() ? 'Carte émise' : 'Émettre une carte'; }
     if (m === 'deposit') { return 'Déposer de l’argent'; }
     if (m === 'block-client') { return 'Bloquer le client ?'; }
+    if (this.closingOf(m)) { return 'Clôturer la carte prépayée ?'; }
     return 'Bloquer la carte ?';
   });
 
@@ -84,7 +88,45 @@ export class ClientFileComponent implements OnInit {
   }
 
   protected cardOf(m: Modal): Card | null {
-    return m && typeof m === 'object' ? m.card : null;
+    return m && typeof m === 'object' && 'card' in m ? m.card : null;
+  }
+
+  protected closingOf(m: Modal): Card | null {
+    return m && typeof m === 'object' && 'closing' in m ? m.closing : null;
+  }
+
+  /** The holder's open current accounts: where the balance of a closed prepaid card can go. */
+  protected readonly currentAccounts = computed(() => (this.file()?.accounts ?? []).filter((a) => a.type === 'COURANT' && a.status === 'OUVERT'));
+
+  /** The prepaid account of a card, when the screen knows it (ISS-02), to show the amount refunded. */
+  protected accountOf(c: Card): Account | undefined {
+    return this.file()?.accounts.find((a) => a.id === c.accountId);
+  }
+
+  protected canClose(c: Card): boolean {
+    return c.productType === 'PREPAID' && c.status !== 'CLOSED';
+  }
+
+  protected openClosing(c: Card): void {
+    this.modalError.set(null);
+    this.payoutTo.set(this.currentAccounts()[0]?.id ?? '');
+    this.modal.set({ closing: c });
+  }
+
+  /** CFL-123: the bank pays out the balance first, then the card is closed. Refused: the card stays as it is. */
+  protected closePrepaid(c: Card): void {
+    this.busy.set(true);
+    this.modalError.set(null);
+    this.api.closePrepaidCard(c.id, this.payoutTo() || undefined).subscribe({
+      next: (r) => {
+        this.busy.set(false);
+        this.modal.set(null);
+        const how = r.payout === 'TRANSFER' ? 'virés sur le compte courant' : 'remis en espèces';
+        this.toast.show(`Carte clôturée · ${formatAmountMad(r.paidOutMinor)} ${how}`);
+        this.load();   // the card, its virtual cards and both accounts changed
+      },
+      error: (e) => { this.busy.set(false); this.modalError.set(errorMessage(e)); }
+    });
   }
 
   protected openIssue(): void {
