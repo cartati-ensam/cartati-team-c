@@ -1,5 +1,7 @@
 package com.cartati.issuer.authorization.repository;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,4 +25,23 @@ public interface LedgerEntryRepository extends JpaRepository<LedgerEntry, UUID> 
               AND e.entryType = com.cartati.issuer.authorization.domain.LedgerEntryType.REFUND
             """)
     long sumRefunded(@Param("transactionId") UUID transactionId);
+
+    /**
+     * The payments approved before this time whose money is still reserved (CFL-159), oldest first: not cancelled,
+     * not captured, not refunded. No lock: check each one again under its own lock.
+     */
+    @Query("""
+            SELECT d.transactionId FROM LedgerEntry d
+            JOIN Authorization a ON a.transactionId = d.transactionId
+            WHERE d.entryType = com.cartati.issuer.authorization.domain.LedgerEntryType.DEBIT
+              AND d.createdAt < :limit
+              AND a.status = com.cartati.issuer.authorization.domain.AuthorizationStatus.AUTORISEE
+              AND NOT EXISTS (SELECT 1 FROM LedgerEntry o
+                              WHERE o.transactionId = d.transactionId
+                                AND o.entryType IN (
+                                    com.cartati.issuer.authorization.domain.LedgerEntryType.CAPTURE,
+                                    com.cartati.issuer.authorization.domain.LedgerEntryType.REFUND))
+            ORDER BY d.createdAt
+            """)
+    List<UUID> findReservedBefore(@Param("limit") Instant limit);
 }

@@ -153,6 +153,34 @@ class AccountTest {
     }
 
     @Test
+    void a_capture_ends_the_reservation_and_debits_only_its_amount() {   // CFL-159
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(1_000));
+        account.reserve(Money.mad(300));
+
+        account.capture(Money.mad(200), Money.mad(150));
+
+        assertThat(account.balance()).isEqualTo(Money.mad(850));
+        assertThat(account.hold()).isEqualTo(Money.mad(100));
+    }
+
+    @Test
+    void a_wrong_capture_is_refused_and_moves_nothing() {
+        Account account = Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW);
+        account.deposit(Money.mad(1_000));
+        account.reserve(Money.mad(200));
+
+        assertThatThrownBy(() -> account.capture(Money.mad(200), Money.mad(201)))
+                .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> account.capture(Money.mad(200), Money.mad(0)))
+                .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> account.capture(Money.mad(201), Money.mad(201)))   // more than what is reserved
+                .isInstanceOf(RuntimeException.class);
+        assertThat(account.balance()).isEqualTo(Money.mad(1_000));
+        assertThat(account.hold()).isEqualTo(Money.mad(200));
+    }
+
+    @Test
     void a_new_account_is_not_closed() {
         assertThat(Account.open(OWNER, AccountType.CHECKING, "MAD", AGENT, "key", NOW).isClosed()).isFalse();
     }

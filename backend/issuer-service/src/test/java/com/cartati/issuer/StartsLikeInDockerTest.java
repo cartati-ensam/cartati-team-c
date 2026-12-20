@@ -35,7 +35,8 @@ import com.cartati.issuer.authorization.exception.CardServiceUnavailableExceptio
         "management.tracing.enabled=false",
         "cartati.consumers.enabled=true",
         "cartati.outbox.enabled=true",
-        "cartati.otp-cleanup.enabled=true"
+        "cartati.otp-cleanup.enabled=true",
+        "cartati.issuer.hold-release.enabled=true"
 })
 @Testcontainers
 // background threads run in this context: close it while its database and RabbitMQ still exist
@@ -56,6 +57,7 @@ class StartsLikeInDockerTest {
     @Test
     void the_expired_codes_are_wiped_every_minute_and_the_outbox_is_sent_every_half_second() {
         assertThat(delayOf("OtpCodeCleanup")).isEqualTo(Duration.ofSeconds(60));
+        assertThat(delayOf("HoldReleaseJob")).isEqualTo(Duration.ofSeconds(60));   // CFL-159
         assertThat(delayOf("OutboxRelay")).isEqualTo(Duration.ofMillis(500));
     }
 

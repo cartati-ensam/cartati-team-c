@@ -27,7 +27,7 @@ import jakarta.persistence.Version;
  * </pre>
  *
  * An approved payment RESERVES its amount ({@link #reserve}): the balance does not move until the
- * capture (other ticket). Amounts are {@link Money}: cents with their currency, never double.
+ * capture ({@link #capture}, CFL-159). Amounts are {@link Money}: cents with their currency, never double.
  * Stored in cents (long) in the database. Changing a balance needs the row lock
  * (AccountRepository.findByIdForUpdate), inside a transaction.
  */
@@ -146,6 +146,23 @@ public class Account {
             throw new IllegalStateException("Cannot release more than what is reserved");
         }
         holdCents = hold().minus(amount).amountMinor();   // refuses another currency
+    }
+
+    /**
+     * A captured payment (CFL-159): its reservation ends and the captured amount leaves for good. The rest of a
+     * partial capture is available again.
+     *
+     * @param reserved what the payment reserved
+     * @param captured at most {@code reserved}
+     * @throws IllegalArgumentException if captured is not positive, above reserved, or in another currency
+     * @throws IllegalStateException    if less than {@code reserved} is reserved on the account
+     */
+    public void capture(Money reserved, Money captured) {
+        if (!captured.isPositive() || captured.isGreaterThan(reserved)) {
+            throw new IllegalArgumentException("A capture is positive and at most the reserved amount");
+        }
+        release(reserved);
+        balanceCents = balance().minus(captured).amountMinor();
     }
 
     /**

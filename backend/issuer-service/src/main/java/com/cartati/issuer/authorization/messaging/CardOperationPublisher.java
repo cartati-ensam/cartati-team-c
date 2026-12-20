@@ -92,6 +92,23 @@ public class CardOperationPublisher {
     }
 
     /**
+     * Reserved money was given back without any reversal from the switch (CFL-159): the reservation expired, or the
+     * merchant captured less. For the cardholder it is the same thing: REVERSAL / ANNULEE, with the amount given
+     * back. Never a second event with the same operationId: a payment is released or reversed, not both.
+     *
+     * @param account the account of the payment, still locked by the transaction of the release
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reservationReleased(Authorization payment, LedgerEntry release, Account account) {
+        save(new CardOperationRecordedEvent(
+                UUID.randomUUID(), CardOperationRecordedEvent.TYPE, CardOperationRecordedEvent.SCHEMA_VERSION,
+                release.getCreatedAt(), payment.getTransactionId(), payment.getTransactionId(),
+                CardOperationRecordedEvent.REVERSAL, payment.getCardId(), AuthorizationStatus.ANNULEE.name(), null,
+                release.getAmountCents(), payment.getCurrency(), payment.getMerchantId(),
+                account.available().amountMinor()));
+    }
+
+    /**
      * A prepaid card was credited (CFL-121): TOPUP / CREDITEE, operationId = topupId, no transaction nor merchant.
      *
      * @param prepaid the credited account, still locked by the transaction of the top-up

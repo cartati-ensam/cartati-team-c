@@ -14,9 +14,10 @@ import org.springframework.stereotype.Service;
  * money, without exposing the ledger's entity nor repository (ADR-0004).
  *
  * <ul>
- *   <li>PAYMENT: a DEBIT that was not reversed.</li>
+ *   <li>PAYMENT: a DEBIT neither reversed nor released (CFL-159). Amount: the captured one once settled,
+ *       the authorized one before.</li>
  *   <li>REFUND: money given back by a merchant.</li>
- *   <li>Left out: a reversed payment (nothing to pay) and top-ups (never in the clearing file).</li>
+ *   <li>Left out: a reversed or released payment (nothing to pay) and top-ups (never in the clearing file).</li>
  * </ul>
  */
 @Service
@@ -31,12 +32,14 @@ public class IssuerOperationService {
     }
 
     private static final String FIND = """
-            SELECT e.transaction_id, e.operation_id, e.entry_type, e.amount_cents
+            SELECT e.transaction_id, e.operation_id, e.entry_type, COALESCE(c.amount_cents, e.amount_cents) AS amount_cents
             FROM ledger_entries e
+            LEFT JOIN ledger_entries c
+                   ON e.entry_type = 'DEBIT' AND c.operation_id = e.operation_id AND c.entry_type = 'CAPTURE'
             WHERE (e.entry_type = 'REFUND'
-                   OR (e.entry_type = 'DEBIT' AND NOT EXISTS (
+                   OR (e.entry_type = 'DEBIT' AND (c.id IS NOT NULL OR NOT EXISTS (
                         SELECT 1 FROM ledger_entries r
-                        WHERE r.operation_id = e.operation_id AND r.entry_type = 'REVERSAL')))
+                        WHERE r.operation_id = e.operation_id AND r.entry_type IN ('REVERSAL', 'RELEASE')))))
               AND ((e.created_at >= ? AND e.created_at < ?) OR e.operation_id = ANY (?))
             """;
 
