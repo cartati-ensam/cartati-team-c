@@ -211,6 +211,36 @@ class IssuerSchemaMigrationTest {
                 .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    /** CFL-122, V8. One refusal per test: after an error, PostgreSQL refuses everything in the transaction. */
+    @Test
+    void a_prepaid_account_cannot_reserve_more_than_its_balance() {
+        UUID account = insertAccount("PREPAID", 1_000L);
+        jdbc.update("UPDATE accounts SET hold_cents = 1000 WHERE id = ?", account);   // all of it: accepted
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE accounts SET hold_cents = 1001 WHERE id = ?", account))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("chk_accounts_prepaid_hold_within_balance");
+    }
+
+    @Test
+    void the_reserved_money_of_a_prepaid_account_cannot_leave_it() {
+        UUID account = insertAccount("PREPAID", 1_000L);
+        jdbc.update("UPDATE accounts SET hold_cents = 1000 WHERE id = ?", account);
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE accounts SET balance_cents = 999 WHERE id = ?", account))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("chk_accounts_prepaid_hold_within_balance");
+    }
+
+    @Test
+    void a_capture_lowers_the_balance_and_the_hold_of_a_prepaid_account_together() {
+        UUID account = insertAccount("PREPAID", 1_000L);
+        jdbc.update("UPDATE accounts SET hold_cents = 1000 WHERE id = ?", account);
+
+        assertThat(jdbc.update("UPDATE accounts SET balance_cents = 0, hold_cents = 0 WHERE id = ?", account))
+                .isEqualTo(1);
+    }
+
     @Test
     void the_same_transaction_is_authorized_once() {
         UUID account = insertAccount("CHECKING", 100_000L);
