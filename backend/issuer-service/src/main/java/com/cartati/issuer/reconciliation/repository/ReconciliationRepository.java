@@ -1,7 +1,9 @@
 package com.cartati.issuer.reconciliation.repository;
 
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -9,13 +11,14 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import com.cartati.issuer.reconciliation.domain.RecordType;
+import com.cartati.issuer.reconciliation.domain.RefusalReason;
 import com.cartati.issuer.reconciliation.dto.ReconciliationReport.Discrepancy;
 import com.cartati.issuer.reconciliation.dto.ReconciliationReport.DiscrepancyStatus;
 import com.cartati.issuer.reconciliation.dto.ReconciliationReport.Kind;
 import com.cartati.issuer.reconciliation.dto.ReconciliationReport.Status;
 
 /**
- * The tables of the reconciliation (migration V100). Plain SQL, no JPA entity: thousands of lines are
+ * The tables of the reconciliation (migrations V100 and V101). Plain SQL, no JPA entity: thousands of lines are
  * inserted in batches and compared by the database, never changed one by one.
  */
 @Repository
@@ -114,6 +117,23 @@ public class ReconciliationRepository {
                 """, runId, runId);
     }
 
+    /**
+     * Adds to the report why these captures were refused (CFL-160), by transactionId.
+     *
+     * @return how many of them are in the report
+     */
+    public int saveRefusalReasons(UUID runId, Map<UUID, RefusalReason> refusals) {
+        int[][] updated = jdbc.batchUpdate("""
+                UPDATE discrepancies SET refusal_reason = ?
+                WHERE run_id = ? AND operation_id = ? AND record_type = 'CAPTURE'
+                """, refusals.entrySet(), BATCH_SIZE, (statement, refusal) -> {
+                    statement.setString(1, refusal.getValue().name());
+                    statement.setObject(2, runId);
+                    statement.setObject(3, refusal.getKey());
+                });
+        return Arrays.stream(updated).flatMapToInt(Arrays::stream).sum();
+    }
+
     public Optional<RunRow> findRun(LocalDate day) {
         return jdbc.query("SELECT id, status, matched_count, mismatch_count FROM recon_runs WHERE run_date = ?",
                 (row, n) -> new RunRow(row.getObject("id", UUID.class), Status.valueOf(row.getString("status")),
@@ -125,7 +145,7 @@ public class ReconciliationRepository {
     public List<Discrepancy> findDiscrepancies(UUID runId) {
         return jdbc.query("""
                 SELECT transaction_id, operation_id, record_type, kind,
-                       clearing_amount_cents, issuer_amount_cents, status
+                       clearing_amount_cents, issuer_amount_cents, refusal_reason, status
                 FROM discrepancies WHERE run_id = ? ORDER BY kind, operation_id, record_type
                 """,
                 (row, n) -> new Discrepancy(row.getObject("transaction_id", UUID.class),
@@ -133,8 +153,13 @@ public class ReconciliationRepository {
                         RecordType.valueOf(row.getString("record_type")), Kind.valueOf(row.getString("kind")),
                         row.getObject("clearing_amount_cents", Long.class),   // null when missing on this side
                         row.getObject("issuer_amount_cents", Long.class),
+                        refusalReason(row.getString("refusal_reason")),
                         DiscrepancyStatus.valueOf(row.getString("status"))),
                 runId);
+    }
+
+    private static RefusalReason refusalReason(String stored) {
+        return stored == null ? null : RefusalReason.valueOf(stored);
     }
 
     /** Remembers a consumed event (processed_events is shared with the authorization module). */

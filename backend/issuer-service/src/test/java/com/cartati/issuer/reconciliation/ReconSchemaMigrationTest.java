@@ -10,6 +10,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
@@ -20,8 +22,10 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.cartati.issuer.reconciliation.domain.RefusalReason;
+
 /**
- * Checks the reconciliation module's migration (V100, moved from recon_db V2, CFL-38) on a real
+ * Checks the reconciliation module's migrations (V100, moved from recon_db V2, CFL-38; V101, CFL-160) on a real
  * PostgreSQL: every table exists and the constraints that protect the report really work.
  * Each test runs in a transaction that is rolled back, so tests don't see each other's rows.
  */
@@ -43,10 +47,10 @@ class ReconSchemaMigrationTest {
     JdbcTemplate jdbc;
 
     @Test
-    void v100_is_applied() {
+    void v100_and_v101_are_applied() {
         Integer applied = jdbc.queryForObject(
-                "SELECT count(*) FROM flyway_schema_history WHERE version = '100' AND success", Integer.class);
-        assertThat(applied).isEqualTo(1);
+                "SELECT count(*) FROM flyway_schema_history WHERE version IN ('100', '101') AND success", Integer.class);
+        assertThat(applied).isEqualTo(2);
     }
 
     @Test
@@ -128,6 +132,27 @@ class ReconSchemaMigrationTest {
 
         assertThatThrownBy(() -> insertDiscrepancy(run, kind, clearingCents, issuerCents))
                 .isInstanceOf(DataIntegrityViolationException.class);
+    }
+
+    @ParameterizedTest   // V101
+    @EnumSource(RefusalReason.class)
+    void every_refusal_reason_fits_a_capture_of_the_file(RefusalReason reason) {
+        insertDiscrepancy(insertRun(DAY), "MISSING_AT_ISSUER", 15_000L, null);
+
+        assertThat(jdbc.update("UPDATE discrepancies SET refusal_reason = ?", reason.name())).isEqualTo(1);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "refusal_reason = 'BECAUSE'",
+            "refusal_reason = 'REVERSED', record_type = 'REFUND'",
+            "refusal_reason = 'REVERSED', kind = 'MISSING_AT_CLEARING', clearing_amount_cents = NULL, issuer_amount_cents = 1"
+    })
+    void any_other_refusal_reason_is_refused(String change) {
+        insertDiscrepancy(insertRun(DAY), "MISSING_AT_ISSUER", 15_000L, null);
+
+        assertThatThrownBy(() -> jdbc.update("UPDATE discrepancies SET " + change))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("refus");
     }
 
     @Test

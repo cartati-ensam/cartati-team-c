@@ -1,7 +1,9 @@
 package com.cartati.issuer.reconciliation.service;
 
 import java.time.LocalDate;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -13,10 +15,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import com.cartati.common.money.Money;
 import com.cartati.issuer.authorization.service.HoldService;
+import com.cartati.issuer.authorization.service.HoldService.Settlement;
 import com.cartati.issuer.authorization.service.IssuerOperationService;
 import com.cartati.issuer.authorization.service.IssuerOperationService.IssuerOperation;
 import com.cartati.issuer.reconciliation.client.ClearingFileClient;
 import com.cartati.issuer.reconciliation.domain.RecordType;
+import com.cartati.issuer.reconciliation.domain.RefusalReason;
 import com.cartati.issuer.reconciliation.dto.ClearingFile;
 import com.cartati.issuer.reconciliation.dto.ClearingLine;
 import com.cartati.issuer.reconciliation.exception.InvalidClearingFileException;
@@ -38,7 +42,7 @@ import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.Ope
  * Can be run again safely: a payment is debited once even if the file is read again, and step 4 is all or nothing.
  * A failure leaves only a FAILED run without any line, and the next delivery of the event starts it again.
  * The report (CFL-117) is the table discrepancies: one row per operation missing on one side or with another
- * amount; mismatch_count is its number of rows.
+ * amount; mismatch_count is its number of rows. A refused capture is one of them, with its reason (CFL-160).
  */
 @Service
 public class ReconciliationService {
@@ -79,8 +83,8 @@ public class ReconciliationService {
         }
         try {
             ClearingFile file = reader.read(client.download(event.downloadPath()), event);
-            settleCaptures(file);
-            return transaction.execute(status -> runBatch(event, file));
+            Map<UUID, RefusalReason> refusals = settleCaptures(file);
+            return transaction.execute(status -> runBatch(event, file, refusals));
         } catch (RuntimeException e) {
             markFailed(day, e);
             throw e;
@@ -93,9 +97,11 @@ public class ReconciliationService {
      *
      * <p>A refused line changes nothing and does not stop the file: the comparison puts it in the report. A line
      * that fails does not stop the others either, then the day fails, so that it is run again.
+     *
+     * @return the refused captures and their reason, by transactionId
      */
-    private void settleCaptures(ClearingFile file) {
-        int refused = 0;
+    private Map<UUID, RefusalReason> settleCaptures(ClearingFile file) {
+        Map<UUID, RefusalReason> refusals = new HashMap<>();
         RuntimeException failure = null;
         for (ClearingLine line : file.transactions()) {
             if (line.type() != RecordType.CAPTURE) {
@@ -103,9 +109,8 @@ public class ReconciliationService {
             }
             try {
                 Money captured = Money.ofMinor(line.amountMinor(), file.currency());
-                if (holds.settleCapture(line.transactionId(), captured).isRefused()) {
-                    refused++;
-                }
+                refusalOf(holds.settleCapture(line.transactionId(), captured))
+                        .ifPresent(reason -> refusals.put(line.transactionId(), reason));
             } catch (RuntimeException e) {
                 log.error("Capture en échec (transactionId={})", line.transactionId(), e);
                 failure = failure == null ? e : failure;
@@ -114,12 +119,28 @@ public class ReconciliationService {
         if (failure != null) {
             throw failure;
         }
-        if (refused > 0) {
-            log.warn("Compensation {} : {} captures refusées, voir le rapport d'écarts", file.fileId(), refused);
+        if (!refusals.isEmpty()) {
+            log.warn("Compensation {} : {} captures refusées, voir le rapport d'écarts", file.fileId(),
+                    refusals.size());
         }
+        return refusals;
     }
 
-    private Outcome runBatch(ClearingFileReadyEvent event, ClearingFile file) {
+    /** The authorization module's answer, in the words of the report. A new answer does not compile until added here. */
+    private static Optional<RefusalReason> refusalOf(Settlement answer) {
+        return switch (answer) {
+            case SETTLED, ALREADY_SETTLED -> Optional.empty();
+            case UNKNOWN_PAYMENT -> Optional.of(RefusalReason.UNKNOWN_PAYMENT);
+            case NOT_APPROVED -> Optional.of(RefusalReason.NOT_APPROVED);
+            case REVERSED -> Optional.of(RefusalReason.REVERSED);
+            case RELEASED -> Optional.of(RefusalReason.RELEASED);
+            case ABOVE_AUTHORIZED_AMOUNT -> Optional.of(RefusalReason.ABOVE_AUTHORIZED_AMOUNT);
+            case OTHER_CURRENCY -> Optional.of(RefusalReason.OTHER_CURRENCY);
+            case OTHER_AMOUNT -> Optional.of(RefusalReason.OTHER_AMOUNT);
+        };
+    }
+
+    private Outcome runBatch(ClearingFileReadyEvent event, ClearingFile file, Map<UUID, RefusalReason> refusals) {
         runs.recordEvent(event.eventId());
         Optional<UUID> run = runs.takeRun(file.businessDate());
         if (run.isEmpty()) {
@@ -136,6 +157,10 @@ public class ReconciliationService {
 
         int matched = runs.countMatched(runId);
         int mismatched = runs.saveDiscrepancies(runId);
+        if (runs.saveRefusalReasons(runId, refusals) != refusals.size()) {
+            // same amount on both sides but not debited (another currency): never report it as matched
+            throw new IllegalStateException("A refused capture is not in the report");
+        }
         runs.complete(runId, matched, mismatched);
         log.info("Réconciliation {} : {} opérations concordantes, {} en écart",
                 file.fileId(), matched, mismatched);
