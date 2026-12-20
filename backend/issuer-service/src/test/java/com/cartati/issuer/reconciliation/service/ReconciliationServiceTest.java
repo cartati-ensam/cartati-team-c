@@ -12,11 +12,13 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -74,7 +76,7 @@ class ReconciliationServiceTest {
     @Test
     void the_same_operations_on_both_sides_match() {
         UUID refundId = UUID.randomUUID();
-        ledger(payment, payment, "DEBIT", 15_000, noon);
+        approved(payment, 15_000);
         ledger(payment, refundId, "REFUND", 4_000, noon);
         ClearingFiles file = published(capture(payment, 15_000), refund(payment, refundId, 4_000));
 
@@ -91,7 +93,7 @@ class ReconciliationServiceTest {
         UUID onlyIssuer = UUID.randomUUID();
         UUID otherAmount = UUID.randomUUID();
         UUID onlyClearing = UUID.randomUUID();
-        ledger(payment, payment, "DEBIT", 15_000, noon);
+        approved(payment, 15_000);
         ledger(onlyIssuer, onlyIssuer, "DEBIT", 1_000, noon);
         ledger(otherAmount, otherAmount, "DEBIT", 2_000, noon);
         ClearingFiles file = published(capture(payment, 15_000), capture(otherAmount, 2_500),
@@ -110,7 +112,7 @@ class ReconciliationServiceTest {
     void a_refund_in_discrepancy_keeps_its_own_id_and_the_one_of_the_payment() {
         UUID lostRefund = UUID.randomUUID();
         UUID wrongRefund = UUID.randomUUID();
-        ledger(payment, payment, "DEBIT", 15_000, noon);
+        approved(payment, 15_000);
         ledger(payment, wrongRefund, "REFUND", 4_000, noon);
         ClearingFiles file = published(capture(payment, 15_000),
                 refund(payment, lostRefund, 1_000), refund(payment, wrongRefund, 4_500));
@@ -136,7 +138,7 @@ class ReconciliationServiceTest {
 
     @Test
     void a_payment_authorized_before_midnight_and_captured_the_next_day_matches() {
-        ledger(payment, payment, "DEBIT", 15_000, day.atStartOfDay().toInstant(ZoneOffset.UTC).minusSeconds(60));
+        approved(payment, 15_000, day.atStartOfDay().toInstant(ZoneOffset.UTC).minusSeconds(60));
 
         reconciliation.reconcile(published(capture(payment, 15_000)).event());
 
@@ -152,7 +154,7 @@ class ReconciliationServiceTest {
 
     @Test
     void the_same_file_announced_again_changes_nothing() {
-        ledger(payment, payment, "DEBIT", 15_000, noon);
+        approved(payment, 15_000);
         ClearingFiles file = published(capture(payment, 15_000));
         ClearingFileReadyEvent first = file.event();
         ClearingFileReadyEvent second = file.event();   // same file, new eventId
@@ -170,7 +172,7 @@ class ReconciliationServiceTest {
 
     @Test
     void two_deliveries_at_the_same_time_reconcile_once() throws Exception {
-        ledger(payment, payment, "DEBIT", 15_000, noon);
+        approved(payment, 15_000);
         ClearingFiles file = ClearingFiles.of(day, capture(payment, 15_000));
         CyclicBarrier bothDownloaded = new CyclicBarrier(2);
         when(client.download(file.path())).thenAnswer(call -> {
@@ -189,7 +191,7 @@ class ReconciliationServiceTest {
 
     @Test
     void a_failed_day_can_be_run_again_with_the_same_event() {
-        ledger(payment, payment, "DEBIT", 15_000, noon);
+        approved(payment, 15_000);
         ClearingFiles file = ClearingFiles.of(day, capture(payment, 15_000));
         ClearingFileReadyEvent event = file.event();
         when(client.download(file.path()))
@@ -284,6 +286,43 @@ class ReconciliationServiceTest {
     }
 
     @Test
+    void the_report_says_why_a_capture_was_refused() {   // CFL-160
+        UUID tooMuch = UUID.randomUUID();
+        UUID unknown = UUID.randomUUID();
+        UUID reversed = UUID.randomUUID();
+        UUID released = UUID.randomUUID();
+        UUID lostRefund = UUID.randomUUID();
+        approved(payment, 15_000);
+        approved(tooMuch, 2_000);
+        cancelled(reversed, "REVERSAL");
+        cancelled(released, "RELEASE");
+
+        reconciliation.reconcile(published(capture(payment, 15_000), refund(payment, lostRefund, 100),
+                capture(tooMuch, 2_500), capture(unknown, 3_000), capture(reversed, 1_000), capture(released, 1_000))
+                .event());
+
+        assertThat(refusalReasons()).containsExactlyInAnyOrderEntriesOf(Map.of(
+                lostRefund, "none",   // a refund is only compared
+                tooMuch, "ABOVE_AUTHORIZED_AMOUNT",
+                unknown, "UNKNOWN_PAYMENT",
+                reversed, "REVERSED",
+                released, "RELEASED"));
+        assertRun("COMPLETED", 1, 5);
+    }
+
+    @Test
+    void a_refused_capture_with_the_same_amount_on_both_sides_is_never_reported_as_matched() {
+        approved(payment, 15_000);
+        jdbc.update("UPDATE authorizations SET currency = 'EUR' WHERE transaction_id = ?", payment);
+        ClearingFiles file = published(capture(payment, 15_000));   // in MAD
+
+        assertThatThrownBy(() -> reconciliation.reconcile(file.event())).isInstanceOf(IllegalStateException.class);
+
+        assertRun("FAILED", 0, 0);
+        assertMoney(100_000, 15_000);
+    }
+
+    @Test
     void a_capture_that_fails_does_not_stop_the_others_and_the_day_is_run_again_without_a_second_debit() {
         UUID broken = UUID.randomUUID();
         approved(broken, 2_000);
@@ -334,13 +373,34 @@ class ReconciliationServiceTest {
 
     /** A payment approved by the authorization module: its money is reserved, not debited yet. */
     private void approved(UUID transactionId, long amountCents) {
+        approved(transactionId, amountCents, noon);
+    }
+
+    private void approved(UUID transactionId, long amountCents, Instant at) {
         jdbc.update("""
                 INSERT INTO authorizations (transaction_id, account_id, card_id, amount_cents, currency, merchant_id,
                                             pan_masked, status, authorization_code)
                 VALUES (?, ?, gen_random_uuid(), ?, 'MAD', 'M-001', '497010******1234', 'AUTORISEE', 'A00001')
                 """, transactionId, account, amountCents);
         jdbc.update("UPDATE accounts SET hold_cents = hold_cents + ? WHERE id = ?", amountCents, account);
-        ledger(transactionId, transactionId, "DEBIT", amountCents, noon);
+        ledger(transactionId, transactionId, "DEBIT", amountCents, at);
+    }
+
+    /** An approved payment of 10,00 cancelled afterwards: by the merchant (REVERSAL) or expired (RELEASE). */
+    private void cancelled(UUID transactionId, String entryType) {
+        approved(transactionId, 1_000);
+        jdbc.update("UPDATE authorizations SET status = 'ANNULEE' WHERE transaction_id = ?", transactionId);
+        jdbc.update("UPDATE accounts SET hold_cents = hold_cents - 1000 WHERE id = ?", account);
+        ledger(transactionId, transactionId, entryType, 1_000, noon);
+    }
+
+    /** operationId -> refusal reason, for each line of the report. */
+    private Map<UUID, String> refusalReasons() {
+        return jdbc.query("""
+                SELECT d.operation_id, coalesce(d.refusal_reason, 'none') AS reason
+                FROM discrepancies d JOIN recon_runs r ON r.id = d.run_id WHERE r.run_date = ?
+                """, (row, n) -> Map.entry(row.getObject("operation_id", UUID.class), row.getString("reason")), day)
+                .stream().collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
     }
 
     /** The account starts with 1 000,00 MAD. */

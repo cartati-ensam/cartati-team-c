@@ -33,7 +33,10 @@ export interface UserCounts { clients: number; agents: number; admins: number; l
 
 export type DiscrepancyKind = 'MISSING_AT_CLEARING' | 'MISSING_AT_ISSUER' | 'AMOUNT_MISMATCH';
 
-/** An amount is absent on the side where the operation is missing. */
+/** Why the issuer did not debit a capture of the clearing file (CFL-160). */
+export type RefusalReason = 'UNKNOWN_PAYMENT' | 'NOT_APPROVED' | 'REVERSED' | 'RELEASED' | 'ABOVE_AUTHORIZED_AMOUNT' | 'OTHER_CURRENCY' | 'OTHER_AMOUNT';
+
+/** An amount is absent on the side where the operation is missing; refusalReason is only there for a refused capture. */
 export interface Discrepancy {
   transactionId: string;
   operationId: string;
@@ -41,6 +44,7 @@ export interface Discrepancy {
   kind: DiscrepancyKind;
   clearingAmountMinor?: number;
   issuerAmountMinor?: number;
+  refusalReason?: RefusalReason;
   status: 'OPEN' | 'RESOLVED';
 }
 
@@ -202,7 +206,7 @@ export class MockAdminApi extends AdminApi {
     }
     if (date === yesterday) {
       return mockDelay<ReconciliationReport>({ date, status: 'COMPLETED', matchedCount: 128, mismatchCount: 3, discrepancies: [
-        { transactionId: '5d1c7a90-0000-4000-8000-000000000001', operationId: '5d1c7a90-0000-4000-8000-000000000001', type: 'CAPTURE', kind: 'AMOUNT_MISMATCH', clearingAmountMinor: 18900, issuerAmountMinor: 18000, status: 'OPEN' },
+        { transactionId: '5d1c7a90-0000-4000-8000-000000000001', operationId: '5d1c7a90-0000-4000-8000-000000000001', type: 'CAPTURE', kind: 'AMOUNT_MISMATCH', clearingAmountMinor: 18900, issuerAmountMinor: 18000, refusalReason: 'ABOVE_AUTHORIZED_AMOUNT', status: 'OPEN' },
         { transactionId: '7be20f13-0000-4000-8000-000000000002', operationId: '7be20f13-0000-4000-8000-000000000002', type: 'CAPTURE', kind: 'MISSING_AT_CLEARING', issuerAmountMinor: 4200, status: 'OPEN' },
         { transactionId: '9c44e6d8-0000-4000-8000-000000000003', operationId: '2c1d4e8b-0000-4000-8000-000000000004', type: 'REFUND', kind: 'MISSING_AT_ISSUER', clearingAmountMinor: 7500, status: 'OPEN' }
       ] });

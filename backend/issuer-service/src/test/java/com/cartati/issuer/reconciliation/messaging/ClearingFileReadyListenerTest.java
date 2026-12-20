@@ -161,12 +161,18 @@ class ClearingFileReadyListenerTest {
                         .setContentType(MessageProperties.CONTENT_TYPE_JSON).build());
     }
 
+    /** A payment approved that day: its money is reserved, so its capture can be debited. */
     private UUID aPaymentOf(long amountCents, LocalDate day) {
         UUID account = jdbc.queryForObject("""
-                INSERT INTO accounts (account_type, balance_cents, owner_user_id, agent_id)
-                VALUES ('CHECKING', 100000, gen_random_uuid(), gen_random_uuid()) RETURNING id
-                """, UUID.class);
+                INSERT INTO accounts (account_type, balance_cents, hold_cents, owner_user_id, agent_id)
+                VALUES ('CHECKING', 100000, ?, gen_random_uuid(), gen_random_uuid()) RETURNING id
+                """, UUID.class, amountCents);
         UUID transactionId = UUID.randomUUID();
+        jdbc.update("""
+                INSERT INTO authorizations (transaction_id, account_id, card_id, amount_cents, currency, merchant_id,
+                                            pan_masked, status, authorization_code)
+                VALUES (?, ?, gen_random_uuid(), ?, 'MAD', 'M-001', '497010******1234', 'AUTORISEE', 'A00001')
+                """, transactionId, account, amountCents);
         jdbc.update("""
                 INSERT INTO ledger_entries (account_id, transaction_id, operation_id, entry_type, amount_cents, created_at)
                 VALUES (?, ?, ?, 'DEBIT', ?, ?)
