@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import com.cartati.common.money.Money;
+import com.cartati.issuer.authorization.service.HoldService;
 import com.cartati.issuer.authorization.service.IssuerOperationService;
 import com.cartati.issuer.authorization.service.IssuerOperationService.IssuerOperation;
 import com.cartati.issuer.reconciliation.client.ClearingFileClient;
@@ -23,17 +25,20 @@ import com.cartati.issuer.reconciliation.repository.ReconciliationRepository;
 import com.cartati.issuer.reconciliation.repository.ReconciliationRepository.OperationRow;
 
 /**
- * The evening batch (CFL-116): the clearing file of a day against the issuer's own operations.
+ * The evening batch (CFL-116): debits the captured payments of the clearing file (CFL-159), then compares the file
+ * with the issuer's own operations.
  *
  * <pre>
  *   1. day already COMPLETED          -> nothing to do (the event may be published again)
  *   2. download and check the file    -> outside any transaction: no database connection held meanwhile
- *   3. ONE transaction: take the run, store both sides, compare, write the report, COMPLETED
+ *   3. debit each CAPTURE line        -> one short transaction per payment, in HoldService
+ *   4. ONE transaction: take the run, store both sides, compare, write the report, COMPLETED
  * </pre>
  *
- * Can be run again safely: step 3 is all or nothing, so a failure leaves only a FAILED run without any line,
- * and the next delivery of the event starts it again. The report (CFL-117) is the table discrepancies: one row
- * per operation missing on one side or with another amount; mismatch_count is its number of rows.
+ * Can be run again safely: a payment is debited once even if the file is read again, and step 4 is all or nothing.
+ * A failure leaves only a FAILED run without any line, and the next delivery of the event starts it again.
+ * The report (CFL-117) is the table discrepancies: one row per operation missing on one side or with another
+ * amount; mismatch_count is its number of rows.
  */
 @Service
 public class ReconciliationService {
@@ -49,15 +54,17 @@ public class ReconciliationService {
 
     private final ClearingFileClient client;
     private final ClearingFileReader reader;
+    private final HoldService holds;
     private final IssuerOperationService issuerOperations;
     private final ReconciliationRepository runs;
     private final TransactionTemplate transaction;
 
-    public ReconciliationService(ClearingFileClient client, ClearingFileReader reader,
+    public ReconciliationService(ClearingFileClient client, ClearingFileReader reader, HoldService holds,
                                  IssuerOperationService issuerOperations, ReconciliationRepository runs,
                                  TransactionTemplate transaction) {
         this.client = client;
         this.reader = reader;
+        this.holds = holds;
         this.issuerOperations = issuerOperations;
         this.runs = runs;
         this.transaction = transaction;
@@ -72,10 +79,43 @@ public class ReconciliationService {
         }
         try {
             ClearingFile file = reader.read(client.download(event.downloadPath()), event);
+            settleCaptures(file);
             return transaction.execute(status -> runBatch(event, file));
         } catch (RuntimeException e) {
             markFailed(day, e);
             throw e;
+        }
+    }
+
+    /**
+     * Debits each captured payment. Before the comparison, which uses the captured amounts. A REFUND line is left
+     * out: the account was credited when the refund was made.
+     *
+     * <p>A refused line changes nothing and does not stop the file: the comparison puts it in the report. A line
+     * that fails does not stop the others either, then the day fails, so that it is run again.
+     */
+    private void settleCaptures(ClearingFile file) {
+        int refused = 0;
+        RuntimeException failure = null;
+        for (ClearingLine line : file.transactions()) {
+            if (line.type() != RecordType.CAPTURE) {
+                continue;
+            }
+            try {
+                Money captured = Money.ofMinor(line.amountMinor(), file.currency());
+                if (holds.settleCapture(line.transactionId(), captured).isRefused()) {
+                    refused++;
+                }
+            } catch (RuntimeException e) {
+                log.error("Capture en échec (transactionId={})", line.transactionId(), e);
+                failure = failure == null ? e : failure;
+            }
+        }
+        if (failure != null) {
+            throw failure;
+        }
+        if (refused > 0) {
+            log.warn("Compensation {} : {} captures refusées, voir le rapport d'écarts", file.fileId(), refused);
         }
     }
 

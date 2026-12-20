@@ -37,8 +37,8 @@ import com.cartati.issuer.reconciliation.service.ReconciliationService.Outcome;
 import com.cartati.issuer.reconciliation.support.ClearingFiles;
 
 /**
- * The batch and its report on a real PostgreSQL, with a fake download (CFL-116, CFL-117). Nothing is rolled back (the transactions of
- * the batch are part of the test), so each test works on its own day.
+ * The batch, its debits and its report on a real PostgreSQL, with a fake download (CFL-116, CFL-117, CFL-159).
+ * Nothing is rolled back (the transactions of the batch are part of the test), so each test works on its own day.
  */
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
@@ -241,6 +241,81 @@ class ReconciliationServiceTest {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM recon_runs WHERE run_date = ?", Integer.class, day)).isZero();
     }
 
+    // ── the captured payments are debited (CFL-159) ─────────────────────────
+
+    @Test
+    void a_captured_payment_is_debited_and_a_refund_line_moves_nothing() {
+        approved(payment, 15_000);
+        UUID notCaptured = UUID.randomUUID();
+        approved(notCaptured, 1_000);
+        UUID refundId = UUID.randomUUID();
+        ledger(notCaptured, refundId, "REFUND", 400, noon);
+
+        reconciliation.reconcile(published(capture(payment, 15_000), refund(notCaptured, refundId, 400)).event());
+
+        assertMoney(85_000, 1_000);   // the payment without CAPTURE line is still reserved
+    }
+
+    @Test
+    void a_partial_capture_is_debited_before_the_comparison_so_it_is_not_a_difference() {
+        approved(payment, 15_000);
+
+        reconciliation.reconcile(published(capture(payment, 12_000)).event());
+
+        assertMoney(88_000, 0);
+        assertRun("COMPLETED", 1, 0);
+    }
+
+    @Test
+    void a_refused_capture_is_in_the_report_and_does_not_stop_the_file() {
+        UUID tooMuch = UUID.randomUUID();
+        UUID unknown = UUID.randomUUID();
+        approved(tooMuch, 2_000);
+        approved(payment, 15_000);
+
+        reconciliation.reconcile(
+                published(capture(tooMuch, 2_500), capture(unknown, 3_000), capture(payment, 15_000)).event());
+
+        assertMoney(85_000, 2_000);
+        assertRun("COMPLETED", 1, 2);
+        assertThat(report()).containsExactlyInAnyOrder(
+                new Discrepancy(tooMuch, tooMuch, "CAPTURE", "AMOUNT_MISMATCH", 2_500L, 2_000L, "OPEN"),
+                new Discrepancy(unknown, unknown, "CAPTURE", "MISSING_AT_ISSUER", 3_000L, null, "OPEN"));
+    }
+
+    @Test
+    void a_capture_that_fails_does_not_stop_the_others_and_the_day_is_run_again_without_a_second_debit() {
+        UUID broken = UUID.randomUUID();
+        approved(broken, 2_000);
+        approved(payment, 15_000);
+        jdbc.update("DELETE FROM ledger_entries WHERE operation_id = ?", broken);   // approved without DEBIT: an error
+        ClearingFiles file = published(capture(broken, 2_000), capture(payment, 15_000));
+        ClearingFileReadyEvent event = file.event();
+
+        assertThatThrownBy(() -> reconciliation.reconcile(event)).isInstanceOf(IllegalStateException.class);
+        assertMoney(85_000, 2_000);
+        assertRun("FAILED", 0, 0);
+        assertThat(processed(event)).isFalse();
+
+        ledger(broken, broken, "DEBIT", 2_000, noon);   // repaired
+        assertThat(reconciliation.reconcile(event)).isEqualTo(Outcome.COMPLETED);
+        assertMoney(83_000, 0);
+        assertRun("COMPLETED", 2, 0);
+    }
+
+    @Test
+    void the_debits_stay_when_the_comparison_fails() {
+        approved(payment, 15_000);
+        UUID wrong = UUID.randomUUID();
+        ledger(null, wrong, "DEBIT", 1_000, noon);   // refused by issuer_records (transaction_id NOT NULL)
+        ClearingFiles file = published(capture(payment, 15_000));
+
+        assertThatThrownBy(() -> reconciliation.reconcile(file.event())).isInstanceOf(RuntimeException.class);
+
+        assertRun("FAILED", 0, 0);
+        assertMoney(85_000, 0);
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     /** The file of the day, ready to be downloaded. */
@@ -255,6 +330,24 @@ class ReconciliationServiceTest {
                 INSERT INTO ledger_entries (account_id, transaction_id, operation_id, entry_type, amount_cents, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, account, transactionId, operationId, type, amountCents, at.atOffset(ZoneOffset.UTC));
+    }
+
+    /** A payment approved by the authorization module: its money is reserved, not debited yet. */
+    private void approved(UUID transactionId, long amountCents) {
+        jdbc.update("""
+                INSERT INTO authorizations (transaction_id, account_id, card_id, amount_cents, currency, merchant_id,
+                                            pan_masked, status, authorization_code)
+                VALUES (?, ?, gen_random_uuid(), ?, 'MAD', 'M-001', '497010******1234', 'AUTORISEE', 'A00001')
+                """, transactionId, account, amountCents);
+        jdbc.update("UPDATE accounts SET hold_cents = hold_cents + ? WHERE id = ?", amountCents, account);
+        ledger(transactionId, transactionId, "DEBIT", amountCents, noon);
+    }
+
+    /** The account starts with 1 000,00 MAD. */
+    private void assertMoney(long balanceCents, long holdCents) {
+        assertThat(jdbc.queryForMap("SELECT balance_cents, hold_cents FROM accounts WHERE id = ?", account))
+                .containsEntry("balance_cents", balanceCents)
+                .containsEntry("hold_cents", holdCents);
     }
 
     /** One row of the report, without its technical columns. */

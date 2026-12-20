@@ -19,7 +19,7 @@ cartati-team-c/
 
 | Service | Port | Database | Modules (owner) |
 |---|---|---|---|
-| `issuer-service` | 8087 | `issuer_db` | **authorization** (P5 Btissam): decision, accounts and balances, holds, ledger, daily spend, OTP, reversals, refunds, prepaid top-ups. Balance check + debit in one local transaction. Checks status, CVV and expiry with card-service during each authorization.<br>**reconciliation** (P7 Mouad): receives the clearing file every evening and records the differences with the issuer's own operations. |
+| `issuer-service` | 8087 | `issuer_db` | **authorization** (P5 Btissam): decision, accounts and balances, holds, ledger, daily spend, OTP, reversals, refunds, prepaid top-ups. Balance check + debit in one local transaction. Checks status, CVV and expiry with card-service during each authorization.<br>**reconciliation** (P7 Mouad): receives the clearing file every evening, debits the captured payments and records the differences with the issuer's own operations. |
 | `card-service` | 8090 | `card_db` | Cardholders, cards (Luhn, CVV, expiry), limits, block/opposition, virtual and prepaid cards, wallet provisioning. The only place, with the token vault, that stores the encrypted PAN. Publishes `card.status.changed`. Owner: P6 Soufiane. Kept apart from issuer-service on purpose: it isolates the card numbers. |
 
 ### Modules inside a service (ADR-0004)
