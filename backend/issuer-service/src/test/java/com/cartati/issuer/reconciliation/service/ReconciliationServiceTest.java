@@ -37,7 +37,7 @@ import com.cartati.issuer.reconciliation.service.ReconciliationService.Outcome;
 import com.cartati.issuer.reconciliation.support.ClearingFiles;
 
 /**
- * The batch on a real PostgreSQL, with a fake download (CFL-116). Nothing is rolled back (the transactions of
+ * The batch and its report on a real PostgreSQL, with a fake download (CFL-116, CFL-117). Nothing is rolled back (the transactions of
  * the batch are part of the test), so each test works on its own day.
  */
 @SpringBootTest(properties = {
@@ -83,21 +83,55 @@ class ReconciliationServiceTest {
         assertRun("COMPLETED", 2, 0);
         assertThat(lines("clearing_records")).isEqualTo(2);
         assertThat(lines("issuer_records")).isEqualTo(2);
+        assertThat(report()).isEmpty();
     }
 
     @Test
-    void each_kind_of_difference_is_counted_once() {
+    void each_kind_of_difference_is_in_the_report_once() {
         UUID onlyIssuer = UUID.randomUUID();
         UUID otherAmount = UUID.randomUUID();
+        UUID onlyClearing = UUID.randomUUID();
         ledger(payment, payment, "DEBIT", 15_000, noon);
         ledger(onlyIssuer, onlyIssuer, "DEBIT", 1_000, noon);
         ledger(otherAmount, otherAmount, "DEBIT", 2_000, noon);
         ClearingFiles file = published(capture(payment, 15_000), capture(otherAmount, 2_500),
-                capture(UUID.randomUUID(), 3_000));   // unknown to the issuer
+                capture(onlyClearing, 3_000));
 
         reconciliation.reconcile(file.event());
 
         assertRun("COMPLETED", 1, 3);
+        assertThat(report()).containsExactlyInAnyOrder(   // and nothing about the payment that matches
+                new Discrepancy(onlyIssuer, onlyIssuer, "CAPTURE", "MISSING_AT_CLEARING", null, 1_000L, "OPEN"),
+                new Discrepancy(onlyClearing, onlyClearing, "CAPTURE", "MISSING_AT_ISSUER", 3_000L, null, "OPEN"),
+                new Discrepancy(otherAmount, otherAmount, "CAPTURE", "AMOUNT_MISMATCH", 2_500L, 2_000L, "OPEN"));
+    }
+
+    @Test
+    void a_refund_in_discrepancy_keeps_its_own_id_and_the_one_of_the_payment() {
+        UUID lostRefund = UUID.randomUUID();
+        UUID wrongRefund = UUID.randomUUID();
+        ledger(payment, payment, "DEBIT", 15_000, noon);
+        ledger(payment, wrongRefund, "REFUND", 4_000, noon);
+        ClearingFiles file = published(capture(payment, 15_000),
+                refund(payment, lostRefund, 1_000), refund(payment, wrongRefund, 4_500));
+
+        reconciliation.reconcile(file.event());
+
+        assertRun("COMPLETED", 1, 2);
+        assertThat(report()).containsExactlyInAnyOrder(
+                new Discrepancy(payment, lostRefund, "REFUND", "MISSING_AT_ISSUER", 1_000L, null, "OPEN"),
+                new Discrepancy(payment, wrongRefund, "REFUND", "AMOUNT_MISMATCH", 4_500L, 4_000L, "OPEN"));
+    }
+
+    @Test
+    void the_same_file_announced_again_does_not_duplicate_the_report() {
+        ClearingFiles file = published(capture(payment, 15_000));   // unknown to the issuer
+
+        reconciliation.reconcile(file.event());
+        reconciliation.reconcile(file.event());
+
+        assertRun("COMPLETED", 0, 1);
+        assertThat(report()).hasSize(1);
     }
 
     @Test
@@ -221,6 +255,22 @@ class ReconciliationServiceTest {
                 INSERT INTO ledger_entries (account_id, transaction_id, operation_id, entry_type, amount_cents, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """, account, transactionId, operationId, type, amountCents, at.atOffset(ZoneOffset.UTC));
+    }
+
+    /** One row of the report, without its technical columns. */
+    private record Discrepancy(UUID transactionId, UUID operationId, String type, String kind,
+                               Long clearingCents, Long issuerCents, String status) {
+    }
+
+    /** The report of the day, as stored. */
+    private List<Discrepancy> report() {
+        return jdbc.query("""
+                SELECT d.* FROM discrepancies d JOIN recon_runs r ON r.id = d.run_id WHERE r.run_date = ?
+                """, (row, n) -> new Discrepancy(
+                        row.getObject("transaction_id", UUID.class), row.getObject("operation_id", UUID.class),
+                        row.getString("record_type"), row.getString("kind"),
+                        row.getObject("clearing_amount_cents", Long.class),
+                        row.getObject("issuer_amount_cents", Long.class), row.getString("status")), day);
     }
 
     private void assertRun(String status, int matched, int mismatched) {
