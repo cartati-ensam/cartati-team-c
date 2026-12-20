@@ -149,6 +149,22 @@ class DtoTest {
         assertThat(response.accountId()).isNull();
     }
 
+    @Test
+    void single_use_is_read_and_absent_means_several_payments() throws Exception {   // CFL-129, contract 0.2.1
+        String virtual = """
+                { "transactionId": "3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c", "result": "OK",
+                  "productType": "VIRTUAL", "singleUse": true }
+                """;
+        String classic = """
+                { "transactionId": "3f2b8c1e-7a4d-4e8b-9c2a-1d5e6f7a8b9c", "result": "OK", "productType": "CLASSIC" }
+                """;
+
+        assertThat(json.readValue(virtual, CardVerificationResponse.class).isSingleUse()).isTrue();
+        assertThat(json.readValue(classic, CardVerificationResponse.class).isSingleUse()).isFalse();
+        assertThat(json.readValue(virtual.replace("true", "false"), CardVerificationResponse.class).isSingleUse())
+                .isFalse();
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private static AuthorizationRequest valid() {
