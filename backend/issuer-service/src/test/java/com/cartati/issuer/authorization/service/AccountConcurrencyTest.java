@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,16 +15,19 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.RepeatedTest;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import com.cartati.common.money.Money;
 import com.cartati.issuer.authorization.domain.AuthorizationStatus;
 import com.cartati.issuer.authorization.domain.RefusalCode;
 import com.cartati.issuer.authorization.dto.AuthorizationRequest;
@@ -34,12 +38,15 @@ import com.cartati.issuer.authorization.dto.DepositRequest;
 import com.cartati.issuer.authorization.dto.RefundRequest;
 import com.cartati.issuer.authorization.dto.RefundResponse;
 import com.cartati.issuer.authorization.dto.TopUpRequest;
+import com.cartati.issuer.authorization.dto.TopUpResponse;
+import com.cartati.issuer.authorization.service.HoldService.Settlement;
 import com.cartati.issuer.authorization.support.FakeCardService;
 import com.cartati.issuer.authorization.support.TestBeans;
 
 /**
  * CFL-78: many operations on ONE account at the same time, on a real PostgreSQL. The balance and the reserved
  * money must be exact at the end, whatever the order. Each operation alone has its own test class.
+ * CFL-124: a top-up and a payment on the same prepaid card, see docs/recharge-et-paiement-simultanes.md.
  */
 @SpringBootTest(properties = {
         "eureka.client.enabled=false",
@@ -58,6 +65,8 @@ class AccountConcurrencyTest {
     @Autowired RefundService refunds;
     @Autowired DepositService deposits;
     @Autowired TopUpService topUps;
+    @Autowired HoldService holds;
+    @Autowired TransactionTemplate transaction;
     @Autowired FakeCardService cardService;
     @Autowired JdbcTemplate jdbc;
 
@@ -150,6 +159,75 @@ class AccountConcurrencyTest {
         assertThat(hold(account)).isEqualTo(ledger(account, "DEBIT") - ledger(account, "REVERSAL"));
     }
 
+    // ── a top-up and a payment at once on the same prepaid card (CFL-124) ───
+
+    @RepeatedTest(10)
+    void a_top_up_and_a_payment_at_once_are_both_counted() throws Exception {
+        UUID source = aPrepaidCardWith(50_000L);
+
+        List<Object> answers = allAtOnce(List.of(
+                () -> topUp(source, 30_000L),
+                () -> payments.authorize(payment(20_000L))));
+
+        assertThat(((AuthorizationResponse) answers.get(1)).status()).isEqualTo(AuthorizationStatus.AUTORISEE);
+        assertThat(balance(source)).isEqualTo(970_000L);
+        assertThat(balance(account)).as("500 + 300").isEqualTo(80_000L);
+        assertThat(hold(account)).isEqualTo(20_000L);
+    }
+
+    /** The payment needs the money of the top-up: the order decides the answer, never the balance. */
+    @Test
+    void a_payment_that_comes_just_after_the_top_up_can_spend_its_money() throws Exception {
+        UUID source = aPrepaidCardWith(10_000L);
+
+        List<Object> answers = oneAfterTheOther(
+                () -> topUp(source, 20_000L),
+                () -> payments.authorize(payment(25_000L)));
+
+        assertThat(((AuthorizationResponse) answers.get(1)).status()).isEqualTo(AuthorizationStatus.AUTORISEE);
+        assertThat(balance(account)).isEqualTo(30_000L);
+        assertThat(hold(account)).isEqualTo(25_000L);
+    }
+
+    @Test
+    void a_payment_that_comes_just_before_the_top_up_is_refused_and_the_top_up_is_kept() throws Exception {
+        UUID source = aPrepaidCardWith(10_000L);
+
+        List<Object> answers = oneAfterTheOther(
+                () -> payments.authorize(payment(25_000L)),
+                () -> topUp(source, 20_000L));
+
+        assertThat(((AuthorizationResponse) answers.get(0)).refusalCode()).isEqualTo(RefusalCode.SOLDE_INSUFFISANT);
+        assertThat(balance(account)).isEqualTo(30_000L);
+        assertThat(hold(account)).isZero();
+    }
+
+    @Test
+    void many_top_ups_payments_and_captures_at_once_leave_a_right_prepaid_balance() throws Exception {
+        UUID source = aPrepaidCardWith(50_000L);
+        List<UUID> toCapture = approvedPayments(5, 2_000L);
+        List<Callable<Object>> calls = new ArrayList<>();
+        for (UUID captured : toCapture) {
+            calls.add(() -> topUp(source, 3_000L));
+            calls.add(() -> payments.authorize(payment(10_000L)));   // 5 x 100: more than the card holds at first
+            calls.add(() -> holds.settleCapture(captured, Money.mad(2_000L)));
+        }
+
+        List<Object> answers = allAtOnce(calls);
+
+        long approved = answers.stream().filter(AuthorizationResponse.class::isInstance)
+                .filter(a -> ((AuthorizationResponse) a).status() == AuthorizationStatus.AUTORISEE).count();
+        assertThat(answers).filteredOn(Settlement.class::isInstance).hasSize(5).containsOnly(Settlement.SETTLED);
+        assertThat(approved).as("400 available at first, 550 at the end").isBetween(4L, 5L);
+        assertThat(balance(source)).isEqualTo(985_000L);
+        assertThat(balance(account)).as("500 + 5 top-ups of 30 − 5 captures of 20").isEqualTo(55_000L);
+        assertThat(hold(account)).isEqualTo(approved * 10_000L).isLessThanOrEqualTo(balance(account));
+
+        // the ledger tells the same story as the account
+        assertThat(balance(account)).isEqualTo(50_000L + ledger(account, "TOPUP") - ledger(account, "CAPTURE"));
+        assertThat(hold(account)).isEqualTo(ledger(account, "DEBIT") - ledger(account, "CAPTURE"));
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     /** Every call starts at the same moment, each in its own thread. An exception in a call fails the test. */
@@ -176,6 +254,47 @@ class AccountConcurrencyTest {
         } finally {
             threads.shutdownNow();
         }
+    }
+
+    /**
+     * Two calls that really meet: the account is busy, the first call waits for it, then the second one behind it.
+     * PostgreSQL serves them in that order.
+     */
+    private List<Object> oneAfterTheOther(Callable<Object> first, Callable<Object> second) throws Exception {
+        ExecutorService threads = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Object>> running = transaction.execute(status -> {
+                jdbc.queryForObject("SELECT id FROM accounts WHERE id = ? FOR UPDATE", UUID.class, account);
+                Future<Object> one = threads.submit(first);
+                waitUntilBlocked(1);
+                Future<Object> two = threads.submit(second);
+                waitUntilBlocked(2);
+                return List.of(one, two);
+            });
+            return List.of(running.get(0).get(60, TimeUnit.SECONDS), running.get(1).get(60, TimeUnit.SECONDS));
+        } finally {
+            threads.shutdownNow();
+        }
+    }
+
+    private void waitUntilBlocked(int calls) {
+        Instant limit = Instant.now().plusSeconds(8);   // less than the lock-timeout of the tests (10 s)
+        while (CompletableFuture.supplyAsync(() -> jdbc.queryForObject(
+                "SELECT count(*) FROM pg_locks WHERE NOT granted", Integer.class)).join() < calls) {
+            assertThat(Instant.now()).as("%d calls waiting for the account", calls).isBefore(limit);
+            Thread.onSpinWait();
+        }
+    }
+
+    /** From now on, {@code account} and {@code card} are the prepaid ones. Returns the current account (10 000,00). */
+    private UUID aPrepaidCardWith(long balanceCents) {
+        account = insertAccount("PREPAID", balanceCents);
+        card = insertCard(account);
+        return insertAccount("CHECKING", 1_000_000L);
+    }
+
+    private TopUpResponse topUp(UUID source, long amountMinor) {
+        return topUps.topUp(owner, card, UUID.randomUUID(), new TopUpRequest(source, amountMinor, "MAD"));
     }
 
     private List<UUID> approvedPayments(int count, long amountMinor) {
