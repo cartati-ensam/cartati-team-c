@@ -93,6 +93,23 @@ class AccountConcurrencyTest {
     }
 
     @Test
+    void ten_payments_at_once_never_spend_more_than_a_prepaid_card_holds() throws Exception {   // CFL-122
+        account = insertAccount("PREPAID", 50_000L);
+        card = insertCard(account);
+        List<Callable<AuthorizationResponse>> calls = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            calls.add(() -> payments.authorize(payment(20_000L)));
+        }
+
+        List<AuthorizationResponse> answers = allAtOnce(calls);
+
+        assertThat(answers).filteredOn(a -> a.status() == AuthorizationStatus.AUTORISEE).hasSize(2);
+        assertThat(answers).filteredOn(a -> a.refusalCode() == RefusalCode.SOLDE_INSUFFISANT).hasSize(8);
+        assertThat(balance(account)).isEqualTo(50_000L);
+        assertThat(hold(account)).isEqualTo(40_000L);
+    }
+
+    @Test
     void every_kind_of_operation_at_once_leaves_an_exact_balance_and_hold() throws Exception {
         setBalance(100_000L);
         UUID prepaid = insertAccount("PREPAID", 0L);
