@@ -106,6 +106,17 @@ public class Card {
      * @return true if the status changed
      */
     public boolean expire() {
+        return close();
+    }
+
+    /**
+     * Closes the card for good: a virtual card past its validity (CFL-126), or a prepaid card whose balance was
+     * paid out (CFL-123). A system move, like {@link #expire()}: ACTIVE or BLOCKED become CLOSED; an opposed
+     * card stays OPPOSED (already final) and a closed one stays CLOSED.
+     *
+     * @return true if the status changed
+     */
+    public boolean close() {
         if (status == CardStatus.OPPOSED || status == CardStatus.CLOSED) {
             return false;
         }

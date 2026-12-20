@@ -67,6 +67,18 @@ export interface IssueCardRequest {
 /** card-service prepaid ceilings (cartati.card.prepaid in application.yml), in cents. */
 export const PREPAID_MAX_BALANCE = { ANONYME: 200000, VERIFIE: 2000000 } as const;
 
+/**
+ * card-service PrepaidClosureResponse (CFL-123): the closed card and what the bank paid out.
+ * TRANSFER: moved to targetAccountId; CASH: handed over at the counter.
+ */
+export interface PrepaidClosure {
+  card: Card;
+  paidOutMinor: number;
+  payout: 'TRANSFER' | 'CASH';
+  targetAccountId?: string;
+  closedAt: string;
+}
+
 /** card-service IssuedCardResponse: for an AGENT the card only, never pan nor cvv (CFL-120). */
 interface IssuedCardResponse { card: Card }
 
@@ -87,6 +99,8 @@ export abstract class AgentApi {
   abstract deposit(account: Account, amountMinor: number, idempotencyKey?: string): Observable<Account>;
   abstract blockCard(cardId: string): Observable<Card>;
   abstract unblockCard(cardId: string): Observable<Card>;
+  /** CFL-123: closes a prepaid card; its balance goes to targetAccountId (a current account) or in cash. */
+  abstract closePrepaidCard(cardId: string, targetAccountId?: string): Observable<PrepaidClosure>;
   abstract blockClient(userId: string): Observable<UserProfile>;
 }
 
@@ -233,6 +247,14 @@ export class HttpAgentApi extends AgentApi {
   /** Exists: POST /api/cards/{id}/unblock */
   unblockCard(cardId: string): Observable<Card> {
     return this.http.post<Card>(`${this.base}/cards/${cardId}/unblock`, { reason: 'Déblocage en agence' });
+  }
+
+  /**
+   * Exists (CFL-123): POST /api/cards/{id}/close, AGENT or ADMIN. card-service asks issuer-service to pay out
+   * the balance first: 409 HOLD_PENDING while a payment is not captured, 503 ISSUER_UNAVAILABLE without answer.
+   */
+  closePrepaidCard(cardId: string, targetAccountId?: string): Observable<PrepaidClosure> {
+    return this.http.post<PrepaidClosure>(`${this.base}/cards/${cardId}/close`, targetAccountId ? { targetAccountId } : {});
   }
 
   /** PATCH /api/users/{id}/block exists but is ADMIN only: an AGENT gets 403 (see USR-02 notes). */
@@ -386,6 +408,39 @@ export class MockAgentApi extends AgentApi {
 
   unblockCard(cardId: string): Observable<Card> {
     return this.setCard(cardId, 'ACTIVE');
+  }
+
+  closePrepaidCard(cardId: string, targetAccountId?: string): Observable<PrepaidClosure> {
+    const card = this.bank.card(cardId);
+    if (!card) {
+      return mockError(404, 'CARD_NOT_FOUND', 'Carte introuvable.');
+    }
+    if (card.productType !== 'PREPAID') {
+      return mockError(422, 'CARD_NOT_PREPAID', 'Seule une carte prépayée se clôture avec remboursement du solde.', 500);
+    }
+    const account = this.bank.accounts.find((a) => a.id === card.accountId);
+    const target = targetAccountId ? this.bank.accounts.find((a) => a.id === targetAccountId) : undefined;
+    if (!account || (targetAccountId && (!target || target.type !== 'COURANT' || target.holderId !== account.holderId))) {
+      return mockError(422, 'VALIDATION_ERROR', 'Compte de destination invalide.', 500);
+    }
+    if (account.reservedMinor > 0) {
+      return mockError(409, 'HOLD_PENDING', 'Un paiement n\'est pas encore débité sur cette carte : réessayez plus tard.', 700);
+    }
+    const paidOutMinor = account.status === 'FERME' ? 0 : account.balanceMinor;
+    if (target && paidOutMinor > 0) {
+      target.balanceMinor += paidOutMinor;
+    }
+    account.balanceMinor = 0;
+    account.status = 'FERME';
+    card.balanceMinor = 0;
+    if (card.status !== 'OPPOSED') {
+      card.status = 'CLOSED';
+    }
+    // its virtual cards debit the same account: closed with it, like card-service does
+    this.bank.cards.filter((c) => c.productType === 'VIRTUAL' && c.accountId === account.id && c.status !== 'OPPOSED')
+      .forEach((c) => (c.status = 'CLOSED'));
+    return mockDelay<PrepaidClosure>({ card, paidOutMinor, payout: target ? 'TRANSFER' : 'CASH', targetAccountId: target?.id,
+      closedAt: new Date().toISOString() }, 900);
   }
 
   blockClient(userId: string): Observable<UserProfile> {

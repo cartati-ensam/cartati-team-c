@@ -93,7 +93,7 @@ describe('Screens smoke test (mock data)', () => {
     ['D-01 utilisateurs', UsersComponent, {}, ['Utilisateurs', 'Comptes verrouillés', 'Rachid Amrani', 'AGENT'], ADMIN, 'ADMIN'],
     ['D-02 créer agent', NewStaffComponent, {}, ['Créer un agent ou un admin', 'Qui peut créer qui ?'], ADMIN, 'ADMIN'],
     ['D-03 fiche utilisateur', UserFileComponent, { id: LOCKED }, ['Salim Berrada', 'Verrouillé', '5 / 5', 'Déverrouiller', 'Réinitialiser le mot de passe'], ADMIN, 'ADMIN'],
-    ['D-04 réconciliation', ReconciliationComponent, {}, ['Réconciliation', '128', 'Montants différents', 'Absente de la compensation', 'Absente chez l’émetteur'], ADMIN, 'ADMIN']
+    ['D-04 réconciliation', ReconciliationComponent, {}, ['Réconciliation', '128', 'Montants différents', 'Raison : montant supérieur au montant autorisé', 'Absente de la compensation', 'Absente chez l’émetteur'], ADMIN, 'ADMIN']
   ];
 
   for (const [name, type, inputs, expected, userId, role, setup] of cases) {

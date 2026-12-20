@@ -52,6 +52,15 @@ describe('Reconciliation report page', () => {
     expect(page).toContain('40,00 MAD—Ouvert');      // no amount on the side where it is missing: not 0,00
   });
 
+  it('says why a capture was not debited (CFL-160)', () => {
+    request(yesterdayUtc()).flush(report(yesterdayUtc(), [
+      { transactionId: PAYMENT, operationId: PAYMENT, type: 'CAPTURE', kind: 'MISSING_AT_ISSUER', clearingAmountMinor: 15000, refusalReason: 'RELEASED', status: 'OPEN' },
+      { transactionId: PAYMENT, operationId: REFUND, type: 'REFUND', kind: 'MISSING_AT_ISSUER', clearingAmountMinor: 4000, status: 'OPEN' }
+    ]));
+
+    expect(text().match(/Raison : [^\d]*/g)).toEqual(['Raison : réservation expirée']);
+  });
+
   it('another date replaces the list, and a late answer for the previous date is ignored', () => {
     const first = request(yesterdayUtc());
     choose('2026-01-15');

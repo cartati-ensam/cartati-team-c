@@ -57,6 +57,8 @@ class ReconciliationReportControllerTest {
         discrepancy(run, payment, payment, "CAPTURE", "AMOUNT_MISMATCH", 15_000L, 14_000L);
         discrepancy(run, payment, refund, "REFUND", "MISSING_AT_ISSUER", 4_000L, null);
         discrepancy(run, refund, refund, "CAPTURE", "MISSING_AT_CLEARING", null, 900L);
+        jdbc.update("UPDATE discrepancies SET refusal_reason = 'ABOVE_AUTHORIZED_AMOUNT' WHERE operation_id = ?",
+                payment);
 
         report("2027-01-15").andExpect(status().isOk())
                 .andExpect(jsonPath("$.date").value("2027-01-15"))
@@ -69,11 +71,13 @@ class ReconciliationReportControllerTest {
                 .andExpect(jsonPath("$.discrepancies[0].kind").value("AMOUNT_MISMATCH"))
                 .andExpect(jsonPath("$.discrepancies[0].clearingAmountMinor").value(15_000))
                 .andExpect(jsonPath("$.discrepancies[0].issuerAmountMinor").value(14_000))
+                .andExpect(jsonPath("$.discrepancies[0].refusalReason").value("ABOVE_AUTHORIZED_AMOUNT"))
                 .andExpect(jsonPath("$.discrepancies[0].status").value("OPEN"))
                 // the side where the operation is missing has no amount at all: not 0, not null
                 .andExpect(jsonPath("$.discrepancies[1].kind").value("MISSING_AT_CLEARING"))
                 .andExpect(jsonPath("$.discrepancies[1].clearingAmountMinor").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.discrepancies[1].issuerAmountMinor").value(900))
+                .andExpect(jsonPath("$.discrepancies[1].refusalReason").doesNotHaveJsonPath())
                 .andExpect(jsonPath("$.discrepancies[2].operationId").value(refund.toString()))
                 .andExpect(jsonPath("$.discrepancies[2].transactionId").value(payment.toString()))
                 .andExpect(jsonPath("$.discrepancies[2].issuerAmountMinor").doesNotHaveJsonPath());

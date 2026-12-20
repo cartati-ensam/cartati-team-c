@@ -61,6 +61,9 @@ cartati:
       bin: ${CARD_VIRTUAL_BIN:497012}     # own range: the switch routes it to our issuer (CFL-125)
       max-validity-hours: 24              # "quelques heures" (cahier §4)
       expiry-poll-ms: 60000               # the expiry job closes the expired cards every minute
+    issuer:                               # closing a prepaid card (CFL-123): issuer-service, module authorization (P5 Btissam)
+      url: ${ISSUER_SERVICE_URL:http://localhost:8087}
+      timeout-ms: 2000                    # contract issuer-service.provides-to.card-service: then 503, card not closed
     wallet:                               # mobile wallet (CFL-133): token module of fraud-service (P4 Safia)
       fraud-url: ${FRAUD_SERVICE_URL:http://localhost:8089}
       issuer-id: CARTATI                  # our bank in the token vault (one bank only)

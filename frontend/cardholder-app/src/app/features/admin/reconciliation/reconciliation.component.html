@@ -25,7 +25,7 @@
           <tr>
             <td class="num" [title]="d.operationId">{{ reference(d) }}@if (d.type === 'REFUND') { <div class="muted" style="font-size:12px" [title]="d.transactionId">du paiement {{ payment(d) }}</div> }</td>
             <td>{{ d.type === 'REFUND' ? 'Remboursement' : 'Paiement' }}</td>
-            <td><span class="badge {{ kind(d).badge }}">{{ kind(d).label }}</span></td>
+            <td><span class="badge {{ kind(d).badge }}">{{ kind(d).label }}</span>@if (reason(d); as r) { <div class="muted" style="font-size:12px">Raison : {{ r }}</div> }</td>
             <td class="num r">{{ d.clearingAmountMinor | mad }}</td>
             <td class="num r">{{ d.issuerAmountMinor | mad }}</td>
             <td><span class="badge {{ d.status === 'OPEN' ? 'b-att' : 'b-aut' }}">{{ d.status === 'OPEN' ? 'Ouvert' : 'Résolu' }}</span></td>

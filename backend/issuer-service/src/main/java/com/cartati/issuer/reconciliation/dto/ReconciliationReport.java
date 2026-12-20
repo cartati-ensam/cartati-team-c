@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.UUID;
 
 import com.cartati.issuer.reconciliation.domain.RecordType;
+import com.cartati.issuer.reconciliation.domain.RefusalReason;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
@@ -20,9 +21,13 @@ public record ReconciliationReport(LocalDate date, Status status, int matchedCou
 
     public enum DiscrepancyStatus { OPEN, RESOLVED }
 
-    /** The amount of the side where the operation is missing is null, and left out of the JSON. */
+    /**
+     * Left out of the JSON when null: the amount of the side where the operation is missing, and the refusal reason
+     * when the difference does not come from a refused capture.
+     */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Discrepancy(UUID transactionId, UUID operationId, RecordType type, Kind kind,
-                              Long clearingAmountMinor, Long issuerAmountMinor, DiscrepancyStatus status) {
+                              Long clearingAmountMinor, Long issuerAmountMinor, RefusalReason refusalReason,
+                              DiscrepancyStatus status) {
     }
 }
