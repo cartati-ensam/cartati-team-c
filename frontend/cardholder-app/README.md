@@ -68,11 +68,30 @@ src/styles/_cartati.scss   design system from the Claude Design export (do not e
 - Money is integer cents everywhere.
 - `EN_ATTENTE` is never shown as a success.
 
-## Mobile (Capacitor)
+## Mobile (Capacitor, CFL-80)
+
+The Android app is the same Angular code, built with the `mobile` configuration:
+`src/environments/environment.mobile.ts` replaces `environment.ts`. It always uses the real
+backend (`useMocks: false`) and calls the gateway at `http://10.0.2.2:8080`, the address of
+your PC as seen from the Android emulator. On a real phone on the same Wi-Fi, put your PC's IP
+in that file (e.g. `http://192.168.1.20:8080`) and rebuild.
+
+Needs: Node 20+, JDK 21, the Android SDK (Android Studio), `ANDROID_HOME` pointing to it.
 
 ```bash
-npm run build
-npx cap add android     # once, creates android/ locally (not committed)
-npx cap sync android
-npx cap open android
+npx cap add android            # once: creates android/ locally (ignored by git)
+npm run android:sync           # mobile build + copy into android/
+cd android && ./gradlew assembleDebug   # Windows: gradlew.bat assembleDebug
+# APK: android/app/build/outputs/apk/debug/app-debug.apk
+npx cap open android           # or open it in Android Studio and press Run on an emulator
 ```
+
+To try it, start the whole system first (`cartati-platform/deploy`, `docker compose --env-file .env up -d`),
+then log in on the phone and open the home screen: the balance comes from issuer-service.
+
+CI builds the same debug APK on every PR that touches the app: Actions > the run >
+Artifacts > `cartati-banque-debug-apk`.
+
+The app is served from `http://localhost` inside the WebView and talks to the gateway over plain
+HTTP (`server.androidScheme` and `server.cleartext` in `capacitor.config.ts`), because the demo
+gateway has no TLS. A real deployment puts the gateway behind HTTPS and removes both settings.
