@@ -1,6 +1,6 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, forkJoin, from, map, of, switchMap, throwError } from 'rxjs';
+import { Observable, catchError, forkJoin, from, map, of, switchMap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 import { formatAmount, uuid } from '../../core/format';
@@ -8,7 +8,6 @@ import { UserProfile } from '../../core/models/auth.model';
 import {
   Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
 } from '../../core/models/bank.model';
-import { missingEndpoint } from '../missing-endpoint';
 import { BackendAccount, BackendCardholder, toAccount, toCardholder } from './account-mapper';
 import { WALLET_QR_PREFIX, WalletKeys, cryptogram, newDeviceId } from './wallet-keys';
 import {
@@ -20,6 +19,12 @@ import { mockDelay, mockError } from '../mock-delay';
 export interface Page<T> { content: T[]; totalElements: number; totalPages: number; number: number; size: number }
 export interface OperationQuery { type: OperationFilter; cardId?: string; page: number; size: number }
 /** issuer-service TopUpResponse (CFL-121), amounts in cents. */
+/** issuer-service PendingOtpResponse (CFL-84): merchantId only, the issuer never receives the merchant's name. */
+interface PendingOtpResponse {
+  transactionId: string; code: string; amountMinor: number; currency: string; merchantId: string; maskedPan: string; expiresAt: string;
+}
+/** issuer-service CardUsageResponse (CFL-156). */
+interface CardUsageResponse { cardId: string; spentTodayMinor: number; spentThisMonthMinor: number }
 /** card-service WalletResponse (CFL-133). */
 interface WalletResponse { cardId: string; maskedPan: string; token: string; expiresAt: string }
 
@@ -172,10 +177,18 @@ export class HttpClientApi extends ClientApi {
     return this.http.post<Card>(`${this.base}/cards/${cardId}/oppose`, { reason }).pipe(map(this.withWallet));
   }
 
-  /** Exists: GET /api/cards/{id}/limits, with the bounds since CFL-155. Usage (ISS-05) is not returned yet. */
+  /**
+   * Exists: GET /api/cards/{id}/limits (card-service, bounds since CFL-155) and GET /api/issuer/cards/{id}/usage
+   * (issuer-service, CFL-156: spent today / this month). The usage is optional: if the issuer does not know the
+   * card yet (a card just created), the limits still show, without the usage bars.
+   */
   limits(cardId: string): Observable<CardLimits> {
-    // TODO(MISSING-ENDPOINT: ISS-05) amount spent today / this month.
-    return this.http.get<CardLimitsResponse>(`${this.base}/cards/${cardId}/limits`).pipe(map(toCardLimits));
+    return forkJoin({
+      limits: this.http.get<CardLimitsResponse>(`${this.base}/cards/${cardId}/limits`).pipe(map(toCardLimits)),
+      usage: this.http.get<CardUsageResponse>(`${this.base}/issuer/cards/${cardId}/usage`).pipe(catchError(() => of(null)))
+    }).pipe(map(({ limits, usage }) => usage
+      ? { ...limits, usage: { todayMinor: usage.spentTodayMinor, monthMinor: usage.spentThisMonthMinor } }
+      : limits));
   }
 
   /** Exists: PUT /api/cards/{id}/limits. Outside the bounds: 400 VALIDATION_ERROR; daily above monthly: 400 LIMITS_INVALID. */
@@ -202,9 +215,20 @@ export class HttpClientApi extends ClientApi {
       .pipe(map((d) => toOperation(d.operation, d.related)));
   }
 
+  /**
+   * Exists (CFL-84): GET /api/issuer/otp/pending. 200 = the newest code waiting for this holder, 204 = nothing
+   * pending. The issuer only knows the merchant's id, so it is shown as the merchant, like in the operations list.
+   */
   pendingOtp(): Observable<OtpChallenge | null> {
-    // TODO(MISSING-ENDPOINT: ISS-06) the code of a pending 3-D Secure challenge, for the logged-in holder.
-    return missingEndpoint('ISS-06', 'GET /api/issuer/otp/pending');
+    return this.http.get<PendingOtpResponse>(`${this.base}/issuer/otp/pending`, { observe: 'response' })
+      .pipe(map((res) => res.status === 204 || !res.body ? null : {
+        transactionId: res.body.transactionId,
+        code: res.body.code,
+        merchantName: res.body.merchantId,
+        amountMinor: res.body.amountMinor,
+        maskedPan: res.body.maskedPan,
+        expiresAt: res.body.expiresAt
+      }));
   }
 
   /**

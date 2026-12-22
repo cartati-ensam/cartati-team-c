@@ -22,7 +22,7 @@ const mad = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 /**
  * C-04 · Plafonds — /cartes/:id/plafonds.
  * card-service: GET/PUT /api/cards/{id}/limits (exist; the bounds come with GET since CFL-155).
- * Usage (ISS-05) is missing: the usage bars are hidden.
+ * Usage: issuer-service GET /api/issuer/cards/{id}/usage (CFL-156); the bars are hidden while the issuer does not know the card.
  */
 @Component({
   selector: 'app-limits',

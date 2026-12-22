@@ -63,7 +63,18 @@ describe('card-service calls of CFL-155', () => {
     client.limits('c1').subscribe((l) => (limits = l));
     http.expectOne(`${api}/cards/c1/limits`).flush({ cardId: 'c1', dailyLimitMinor: 500000, monthlyLimitMinor: 2000000,
       bounds: { dailyMinMinor: 10000, dailyMaxMinor: 5000000, monthlyMinMinor: 20000, monthlyMaxMinor: 20000000 } });
+    http.expectOne(`${api}/issuer/cards/c1/usage`).flush({ cardId: 'c1', spentTodayMinor: 12000, spentThisMonthMinor: 84500 });
     expect(limits?.bounds).toEqual({ dailyMin: 10000, dailyMax: 5000000, monthlyMin: 20000, monthlyMax: 20000000 });
+    expect(limits?.usage).toEqual({ todayMinor: 12000, monthMinor: 84500 });
+  });
+
+  it('limits() still answers, without usage, when the issuer does not know the card yet (ISS-05 404)', () => {
+    let limits: CardLimits | undefined;
+    client.limits('c1').subscribe((l) => (limits = l));
+    http.expectOne(`${api}/cards/c1/limits`).flush({ cardId: 'c1', dailyLimitMinor: 500000, monthlyLimitMinor: 2000000 });
+    http.expectOne(`${api}/issuer/cards/c1/usage`).flush({ code: 'NOT_FOUND' }, { status: 404, statusText: 'Not Found' });
+    expect(limits?.dailyLimitMinor).toBe(500000);
+    expect(limits?.usage).toBeUndefined();
   });
 
   it('closePrepaidCard() posts the target account, or nothing for cash (CFL-123)', () => {

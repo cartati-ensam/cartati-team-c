@@ -1,11 +1,10 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { Observable, map } from 'rxjs';
+import { Observable } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { AuthService } from '../../core/auth/auth.service';
 import { Role, UserDisplayStatus, UserProfile, displayStatus } from '../../core/models/auth.model';
 import { demoTempPassword, yesterdayUtc } from '../../core/format';
-import { missingEndpoint } from '../missing-endpoint';
 import { MockBank } from '../mock-bank';
 import { mockDelay, mockError } from '../mock-delay';
 import { Page } from '../client/client.api';
@@ -75,19 +74,28 @@ export class HttpAdminApi extends AdminApi {
   private readonly http = inject(HttpClient);
   private readonly base = `${environment.gatewayBaseUrl}/api/users`;
 
+  /** Exists (CFL-154): GET /api/users/stats, the same four counters as UserCounts. */
   counts(): Observable<UserCounts> {
-    // TODO(MISSING-ENDPOINT: USR-04) counters by role and locked accounts.
-    return missingEndpoint('USR-04', 'GET /api/users/stats');
+    return this.http.get<UserCounts>(`${this.base}/stats`);
   }
 
   /**
-   * Exists: GET /api/users?page&size (ADMIN, paged, sorted by createdAt desc).
-   * TODO(MISSING-ENDPOINT: USR-04) server-side filters q / role / status, and lastLoginAt in UserResponse.
-   * Until then the filters apply to the current page only.
+   * Exists (CFL-154): GET /api/users?page&size&q&role&status (ADMIN, paged, sorted by createdAt desc).
+   * The filters run on the server, over every page, not only the one on screen.
    */
   users(query: UserQuery): Observable<Page<UserProfile>> {
-    const params = new HttpParams().set('page', query.page).set('size', query.size);
-    return this.http.get<Page<UserProfile>>(this.base, { params }).pipe(map((p) => ({ ...p, content: filterUsers(p.content, query) })));
+    let params = new HttpParams().set('page', query.page).set('size', query.size);
+    const q = query.q.trim();
+    if (q) {
+      params = params.set('q', q);
+    }
+    if (query.role !== 'ALL') {
+      params = params.set('role', query.role);
+    }
+    if (query.status !== 'ALL') {
+      params = params.set('status', STATUS_FILTER[query.status]);
+    }
+    return this.http.get<Page<UserProfile>>(this.base, { params });
   }
 
   /** Exists: GET /api/users/{id} */
@@ -105,14 +113,14 @@ export class HttpAdminApi extends AdminApi {
     return this.http.patch<UserProfile>(`${this.base}/${id}/block`, {});
   }
 
+  /** Exists (CFL-154): PATCH /api/users/{id}/unblock, also unlocks an account locked after 5 failed logins. */
   unblock(id: string): Observable<UserProfile> {
-    // TODO(MISSING-ENDPOINT: USR-02) unblock, and unlock after 5 failed logins (resets failed_attempts / locked_at).
-    return missingEndpoint('USR-02', `PATCH /api/users/${id}/unblock`);
+    return this.http.patch<UserProfile>(`${this.base}/${id}/unblock`, {});
   }
 
+  /** Exists (CFL-154): POST /api/users/{id}/reset-password (ADMIN), the temporary password is shown once. */
   resetPassword(id: string): Observable<CreatedUser> {
-    // TODO(MISSING-ENDPOINT: USR-03)
-    return missingEndpoint('USR-03', `POST /api/users/${id}/reset-password`);
+    return this.http.post<CreatedUser>(`${this.base}/${id}/reset-password`, {});
   }
 
   /** Exists: GET /api/reconciliation/reports/{date} (issuer-service, CFL-118) */
@@ -120,6 +128,13 @@ export class HttpAdminApi extends AdminApi {
     return this.http.get<ReconciliationReport>(`${environment.gatewayBaseUrl}/api/reconciliation/reports/${date}`);
   }
 }
+
+/** The status filter of GET /api/users (UserStatusFilter in user-service) for each status shown on screen. */
+const STATUS_FILTER: Record<UserDisplayStatus, 'ACTIVE' | 'BLOCKED' | 'LOCKED'> = {
+  ACTIF: 'ACTIVE',
+  BLOQUE: 'BLOCKED',
+  VERROUILLE: 'LOCKED'
+};
 
 export function filterUsers(users: UserProfile[], query: Pick<UserQuery, 'q' | 'role' | 'status'>): UserProfile[] {
   const q = query.q.trim().toLowerCase();
