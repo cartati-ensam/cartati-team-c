@@ -16,16 +16,14 @@ Owners follow the current architecture (ADR-0004: 8 services):
 
 All amounts are integer minor units (`amountMinor`, MAD cents). All errors are RFC 7807 `Problem` with a `code` from `contracts/common/common.yaml` (`ErrorCode`). One bank only (BIN 497010; prepaid cards 497011; virtual cards 497012).
 
-| id | endpoint | team | service | owner | screens |
-|---|---|---|---|---|---|
-| ISS-02 | `GET /api/issuer/accounts/{accountId}` (proposed, CFL-76) | C | issuer-service · authorization | P5 Btissam | C-01, C-10, G-04 |
-| ISS-05 | `GET /api/issuer/cards/{cardId}/usage` (spent today / this month) | C | issuer-service · authorization | P5 Btissam | C-03, C-04 |
-| ISS-06 | `GET /api/issuer/otp/pending` | C | issuer-service · authorization | P5 Btissam | C-07 |
-| USR-02 | `PATCH /api/users/{id}/unblock` (+ unlock after 5 failures) | platform | user-service | P7 Mouad | D-03, G-04 |
-| USR-03 | `POST /api/users/{id}/reset-password` | platform | user-service | P7 Mouad | D-03 |
-| USR-04 | server filters on `GET /api/users`, more fields in `UserResponse`, `GET /api/users/stats` | platform | user-service | P7 Mouad | D-01, D-03 |
+**Status (2026-12-22): no endpoint is missing any more.** The last ones were implemented by their owners and are now wired in HTTP mode: ISS-02 (CFL-76), ISS-05 (CFL-156), ISS-06 (CFL-84), USR-02, USR-03 and USR-04 (CFL-154). The sections below are kept as the record of what each screen asked for.
 
 Endpoints already wired (they exist today):
+
+- `GET /api/issuer/accounts/{accountId}` (issuer-service, ISS-02: balance of each account)
+- `GET /api/issuer/cards/{cardId}/usage` (issuer-service, ISS-05 / CFL-156: spent today / this month, shown with the limits; hidden while the issuer does not know a new card)
+- `GET /api/issuer/otp/pending` (issuer-service, ISS-06 / CFL-84: 200 with the code, 204 when nothing is pending; the merchant is shown by its id, the issuer has no name)
+- `GET /api/users/stats`, `GET /api/users?q&role&status&page&size` (server-side filters), `PATCH /api/users/{id}/unblock`, `POST /api/users/{id}/reset-password` (user-service, USR-02/03/04 / CFL-154)
 
 - `POST /api/auth/login`, `POST /api/auth/change-password`, `GET /api/users/me` (user-service)
 - `GET /api/users?page&size`, `GET /api/users/{id}`, `POST /api/users`, `PATCH /api/users/{id}/block` (user-service, ADMIN only for block)
