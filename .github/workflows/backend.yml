@@ -1,7 +1,8 @@
 name: backend
 
 # One workflow for all of Team C's services (ADR-0004). Each service is one job of the matrix:
-# build + tests (Testcontainers), then on main the versioned image goes to GHCR.
+# build + tests (Testcontainers), then on main the versioned image goes to GHCR
+# and the deployment on the shared environment (the VPS) is requested.
 on:
   push:
     branches: [main]
@@ -56,3 +57,19 @@ jobs:
           tags: |
             ghcr.io/${{ github.repository_owner }}/${{ matrix.service }}:${{ github.sha }}
             ghcr.io/${{ github.repository_owner }}/${{ matrix.service }}:latest
+
+      - name: Ask cartati-platform to deploy this image on the shared environment (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.DEPLOY_DISPATCH_TOKEN }}   # org secret (deploy/vps/README.md in cartati-platform)
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::DEPLOY_DISPATCH_TOKEN is missing: image pushed but NOT deployed (ask the project manager)"
+            exit 0
+          fi
+          gh api repos/cartati-ensam/cartati-platform/dispatches \
+            -f event_type=deploy \
+            -f "client_payload[service]=${{ matrix.service }}" \
+            -f "client_payload[tag]=${{ github.sha }}" \
+            -f "client_payload[repository]=${{ github.repository }}"
+          echo "Deployment requested: ${{ matrix.service }}:${{ github.sha }} (result in cartati-platform > Actions)"
