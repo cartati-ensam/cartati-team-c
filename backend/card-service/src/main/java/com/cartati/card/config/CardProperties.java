@@ -24,4 +24,9 @@ public record CardProperties(
         @Min(1) @Max(10) int validityYears,
         @NotBlank(message = "set the CARD_PAN_KEY environment variable (Base64, 32 bytes)") String panEncryptionKey,
         @NotBlank(message = "set the CARD_HMAC_KEY environment variable (Base64, at least 32 bytes)") String hmacKey) {
+    @Override
+    public String toString() {
+        return "CardProperties[bin=" + bin + ", validityYears=" + validityYears
+            + ", panEncryptionKey=***, hmacKey=***]";
+    }
 }
