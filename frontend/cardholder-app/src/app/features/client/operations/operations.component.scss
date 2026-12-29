@@ -2,3 +2,8 @@
 .sel { position: relative; padding: 0 10px; }
 .sel select { border: 0; background: transparent; font: inherit; color: inherit; cursor: pointer; outline: none; }
 .fc.sel:focus-within { outline: 3px solid rgba(47, 91, 234, .45); }
+
+@media (min-width: 1024px) {
+  .page { max-width: 960px; padding: 36px 40px 48px; gap: 16px; }
+  .page h1 { font-size: 30px !important; }
+}

@@ -7,3 +7,12 @@
 .bar > div { height: 100%; border-radius: 3px; background: var(--a600); transition: width 420ms var(--e-out); }
 .suspect { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 16px; background: rgba(254, 243, 199, .9); color: #78350F; font-size: 13px; line-height: 1.45; animation: rise 420ms var(--e-out); }
 .danger { border-radius: 20px; border: 1px solid rgba(185, 28, 28, .3); background: rgba(254, 226, 226, .5); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+
+/* Desktop: the card stays on the left while the actions scroll on the right. */
+@media (min-width: 1024px) {
+  .detail { max-width: 1080px; display: grid; grid-template-columns: 360px minmax(0, 1fr); align-items: start; gap: 18px 32px; }
+  .detail > * { grid-column: 2; }
+  .detail > .mhead { grid-column: 1 / -1; }
+  .detail > .card-col { grid-column: 1; grid-row: 2 / span 12; position: sticky; top: 0; }
+}
+

@@ -1,7 +1,26 @@
 <div class="scene-bank pal-violet cshell">
+  <!-- Desktop (≥ 1024 px): a labelled sidebar on every cardholder page. Phones keep the bottom tab bar. -->
+  <nav class="glass cside" aria-label="Navigation principale">
+    <a class="brand" routerLink="/accueil" aria-label="Accueil CARTATI">
+      <span class="logo"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg></span>
+      <span class="col"><b style="font-size:16px;letter-spacing:.02em">CARTATI</b><span class="muted" style="font-size:12px">Ma banque</span></span>
+    </a>
+    <div class="who">
+      <span class="av">{{ user.initials() }}</span>
+      <span class="col" style="min-width:0"><span class="muted" style="font-size:12px">Bonjour,</span><b class="ellipsis" style="font-size:14px">{{ user.name() || '…' }}</b></span>
+    </div>
+    <a class="item" routerLink="/accueil" routerLinkActive="on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Accueil</a>
+    <a class="item" routerLink="/cartes" routerLinkActive="on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>Cartes</a>
+    <a class="item" routerLink="/operations" routerLinkActive="on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Opérations</a>
+    <a class="item" routerLink="/portefeuille" routerLinkActive="on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13.5h.01"/></svg>Portefeuille</a>
+    <a class="item" routerLink="/securite/otp" routerLinkActive="on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 8 3 8H3s3-1 3-8M10 20a2 2 0 0 0 4 0"/></svg>Codes de paiement</a>
+    <a class="item" routerLink="/profil" routerLinkActive="on"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Profil</a>
+    <span class="grow"></span>
+    <button type="button" class="item out" (click)="auth.logout()"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg>Se déconnecter</button>
+  </nav>
   <div class="cbody"><router-outlet /></div>
   @if (showTabs()) {
-    <nav class="glass tabbar" aria-label="Navigation principale">
+    <nav class="glass tabbar" aria-label="Navigation principale (mobile)">
       <a class="tab" routerLink="/accueil" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Accueil</a>
       <a class="tab" routerLink="/cartes" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></svg>Cartes</a>
       <a class="tab" routerLink="/operations" routerLinkActive="on"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Opérations</a>
