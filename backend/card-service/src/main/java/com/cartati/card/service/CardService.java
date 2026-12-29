@@ -45,7 +45,6 @@ public class CardService {
     private final CardHolderRepository holders;
     private final CardStatusHistoryRepository history;
     private final CardLimitsRepository limits;
-    private final CardNumberGenerator generator;
     private final PanAllocator panAllocator;
     private final CardCrypto crypto;
     private final CardProperties properties;
@@ -58,7 +57,7 @@ public class CardService {
 
     @SuppressWarnings("java:S107")
     public CardService(CardRepository cards, CardHolderRepository holders, CardStatusHistoryRepository history,
-                       CardLimitsRepository limits, CardNumberGenerator generator, PanAllocator panAllocator,
+                       CardLimitsRepository limits, PanAllocator panAllocator,
                        CardCrypto crypto, CardProperties properties, LimitsProperties limitsProperties,
                        PrepaidCardRepository prepaidCards, PrepaidCardProperties prepaidProperties,
                        CardEventPublisher events, AccessPolicy access, Clock clock) {
@@ -66,7 +65,6 @@ public class CardService {
         this.holders = holders;
         this.history = history;
         this.limits = limits;
-        this.generator = generator;
         this.panAllocator = panAllocator;
         this.crypto = crypto;
         this.properties = properties;
@@ -79,7 +77,8 @@ public class CardService {
     }
 
     /**
-     * Issues a CLASSIC or PREPAID card (CFL-120): Luhn-valid number on the product's BIN, random CVV, expiry in
+     * Issues a CLASSIC or PREPAID card (CFL-120): Luhn-valid number on the product's BIN, CVV derived from the
+     * number and expiry (CFL-167: never stored, the holder can see it again), expiry in
      * N years, the starting limits asked (within the bounds) or the default ones. A PREPAID card also gets its
      * row in prepaid_cards: identification level and the maximum balance it gives.
      * The card, its first history row, its limits, its prepaid row and its card.status.changed event (outbox,
@@ -101,8 +100,8 @@ public class CardService {
         }
         String bin = product == ProductType.PREPAID ? prepaidProperties.bin() : properties.bin();
         String pan = panAllocator.newUniquePan(bin);
-        String cvv = generator.generateCvv();
         YearMonth expiry = YearMonth.now(clock.withZone(ZoneOffset.UTC)).plusYears(properties.validityYears());
+        String cvv = crypto.derivedCvv(pan, expiry.getMonthValue(), expiry.getYear());
 
         Card card = cards.saveAndFlush(new Card(holderId, product, crypto.encryptPan(pan),
                 CardNumberGenerator.mask(pan), crypto.panHash(pan), crypto.cvvHmac(pan, cvv),

@@ -14,6 +14,7 @@ import { ClientStore } from '../client-store';
  * Flip (600 ms), block switch (spring thumb + veil 420 ms + toast), limits, wallet,
  * two-step opposition sheet with a "définitif" checkbox, last operations of the card.
  * card-service (P6 Soufiane): POST /api/cards/{id}/block | unblock | oppose (exist).
+ * CFL-167: link to C-13 « Données de la carte » (number, expiry, CVV behind the e-code).
  */
 @Component({
   selector: 'app-card-detail',

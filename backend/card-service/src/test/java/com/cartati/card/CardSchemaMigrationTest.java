@@ -55,7 +55,7 @@ class CardSchemaMigrationTest {
         assertThat(tables).contains(
                 "card_holders", "cards", "card_limits", "virtual_cards", "prepaid_cards",
                 "wallet_provisions", "card_status_history", "card_transactions",
-                "outbox_events", "processed_events");
+                "outbox_events", "processed_events", "holder_ecodes", "card_detail_views");
     }
 
     @Test

@@ -18,10 +18,12 @@ import org.springframework.web.bind.annotation.RestController;
 import com.cartati.card.config.LimitsProperties;
 import com.cartati.card.dto.AddToWalletRequest;
 import com.cartati.card.domain.CardStatus;
+import com.cartati.card.dto.CardDetailsResponse;
 import com.cartati.card.dto.CardLimitsResponse;
 import com.cartati.card.dto.CardResponse;
 import com.cartati.card.dto.ClosePrepaidCardRequest;
 import com.cartati.card.dto.CreateVirtualCardRequest;
+import com.cartati.card.dto.ECodeRequest;
 import com.cartati.card.dto.IssueCardRequest;
 import com.cartati.card.dto.IssuedCardResponse;
 import com.cartati.card.dto.PrepaidClosureResponse;
@@ -32,6 +34,7 @@ import com.cartati.card.dto.WalletResponse;
 import com.cartati.card.exception.VirtualCardRefusedException;
 import com.cartati.card.service.CallerIdentity;
 import com.cartati.card.service.CardControlService;
+import com.cartati.card.service.CardDetailsService;
 import com.cartati.card.service.CardService;
 import com.cartati.card.service.PrepaidClosureService;
 import com.cartati.card.service.VirtualCardService;
@@ -51,16 +54,19 @@ public class CardController {
     private final LimitsProperties limitsProperties;
     private final WalletService wallet;
     private final PrepaidClosureService prepaidClosure;
+    private final CardDetailsService details;
 
+    @SuppressWarnings("java:S107")
     public CardController(CardService cards, CardControlService control, VirtualCardService virtualCards,
                           LimitsProperties limitsProperties, WalletService wallet,
-                          PrepaidClosureService prepaidClosure) {
+                          PrepaidClosureService prepaidClosure, CardDetailsService details) {
         this.cards = cards;
         this.control = control;
         this.virtualCards = virtualCards;
         this.limitsProperties = limitsProperties;
         this.wallet = wallet;
         this.prepaidClosure = prepaidClosure;
+        this.details = details;
     }
 
     /**
@@ -182,6 +188,21 @@ public class CardController {
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
         UUID target = request == null ? null : request.targetAccountId();
         return PrepaidClosureResponse.from(prepaidClosure.close(id, target, Caller.from(userId, roles)));
+    }
+
+    /**
+     * CFL-167: the full details of the card (number, expiry, CVV), for its own holder only, after his e-code.
+     * A POST, so the e-code travels in the body, never in a URL or a log. No cache anywhere.
+     * 403 not the holder (staff included), 409 CARD_NOT_ACTIVE / ECODE_NOT_SET, 422 ECODE_INVALID, 423 ECODE_LOCKED.
+     */
+    @PostMapping("/{id}/details")
+    public ResponseEntity<CardDetailsResponse> details(@PathVariable UUID id,
+            @RequestBody(required = false) ECodeRequest request,
+            @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
+            @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
+        String code = request == null ? "" : request.codeOrEmpty();
+        CardDetailsResponse body = details.reveal(id, code, Caller.from(userId, roles));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
     private static UUID idempotencyKey(String header) {

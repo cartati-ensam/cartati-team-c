@@ -113,6 +113,25 @@ export interface VirtualCardRequest {
 }
 
 /** C-09: the ONLY time a full PAN and CVV reach the app. */
+/** CFL-167: whether the holder has an e-code yet, and whether it is locked (5 wrong tries). */
+export interface ECodeStatus {
+  set: boolean;
+  locked: boolean;
+}
+
+/**
+ * CFL-167: the full details of one of the holder's cards, after his e-code (card-service POST /api/cards/{id}/details).
+ * cvv is null for a card issued before CFL-167: its CVV was random and cannot be computed again.
+ */
+export interface CardDetails {
+  cardId: string;
+  pan: string;
+  expiry: string;
+  cvv: string | null;
+  cvvAvailable: boolean;
+  holderName?: string | null;
+}
+
 export interface VirtualCardReveal {
   card: Card;
   pan: string;
