@@ -3,8 +3,9 @@ package com.cartati.card.dto;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
- * Answer of the issuance only, like the letter that comes with a new card: the ONLY time the full
- * number and the CVV leave card-service. They are not stored in clear and can never be read again.
+ * Answer of the issuance, like the letter that comes with a new card. The number is stored encrypted and the CVV
+ * is never stored (it is derived again from the number and expiry): after this, only the card's own holder can see
+ * them again, with his e-code (CFL-167, POST /api/cards/{id}/details).
  * Sent with Cache-Control: no-store. Never log this object.
  *
  * <p>CFL-120: when an AGENT or ADMIN issues the card, pan and cvv are absent: staff never sees them.

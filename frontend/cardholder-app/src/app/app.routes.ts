@@ -30,6 +30,7 @@ export const routes: Routes = [
       { path: 'cartes/virtuelle/nouvelle', loadComponent: () => import('./features/client/virtual-new/virtual-new.component').then((m) => m.VirtualNewComponent), title: 'Carte virtuelle · CARTATI' },
       { path: 'cartes/virtuelle/revelation', loadComponent: () => import('./features/client/virtual-reveal/virtual-reveal.component').then((m) => m.VirtualRevealComponent), title: 'Votre carte virtuelle · CARTATI' },
       { path: 'cartes/:id', loadComponent: () => import('./features/client/card-detail/card-detail.component').then((m) => m.CardDetailComponent), title: 'Carte · CARTATI' },
+      { path: 'cartes/:id/donnees', loadComponent: () => import('./features/client/card-secrets/card-secrets.component').then((m) => m.CardSecretsComponent), title: 'Données de la carte · CARTATI' },
       { path: 'cartes/:id/plafonds', loadComponent: () => import('./features/client/limits/limits.component').then((m) => m.LimitsComponent), title: 'Plafonds · CARTATI' },
       { path: 'cartes/:id/recharger', loadComponent: () => import('./features/client/topup/topup.component').then((m) => m.TopupComponent), title: 'Recharger · CARTATI' },
       { path: 'operations', loadComponent: () => import('./features/client/operations/operations.component').then((m) => m.OperationsComponent), title: 'Opérations · CARTATI' },

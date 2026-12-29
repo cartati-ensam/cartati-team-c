@@ -61,7 +61,6 @@ public class VirtualCardService {
     private final CardLimitsRepository limits;
     private final CardStatusHistoryRepository history;
     private final PanAllocator panAllocator;
-    private final CardNumberGenerator generator;
     private final CardCrypto crypto;
     private final VirtualCardProperties properties;
     private final LimitsProperties limitsProperties;
@@ -76,7 +75,7 @@ public class VirtualCardService {
     @SuppressWarnings("java:S107")
     public VirtualCardService(CardRepository cards, VirtualCardRepository virtualCards, CardLimitsRepository limits,
                               CardStatusHistoryRepository history, PanAllocator panAllocator,
-                              CardNumberGenerator generator, CardCrypto crypto, VirtualCardProperties properties,
+                              CardCrypto crypto, VirtualCardProperties properties,
                               LimitsProperties limitsProperties, CardEventPublisher events, AccessPolicy access,
                               Clock clock) {
         this.cards = cards;
@@ -84,7 +83,6 @@ public class VirtualCardService {
         this.limits = limits;
         this.history = history;
         this.panAllocator = panAllocator;
-        this.generator = generator;
         this.crypto = crypto;
         this.properties = properties;
         this.limitsProperties = limitsProperties;
@@ -114,7 +112,7 @@ public class VirtualCardService {
         Instant validUntil = now.plus(Duration.ofHours(request.validityHours()));
         YearMonth expiry = YearMonth.from(validUntil.atZone(ZoneOffset.UTC));
         String pan = panAllocator.newUniquePan(properties.bin());
-        String cvv = generator.generateCvv();
+        String cvv = crypto.derivedCvv(pan, expiry.getMonthValue(), expiry.getYear());   // CFL-167
 
         Card card = cards.saveAndFlush(new Card(parent.getHolderId(), ProductType.VIRTUAL, crypto.encryptPan(pan),
                 CardNumberGenerator.mask(pan), crypto.panHash(pan), crypto.cvvHmac(pan, cvv),

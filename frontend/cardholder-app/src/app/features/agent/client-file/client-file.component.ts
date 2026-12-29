@@ -11,7 +11,7 @@ import { BoTopbarComponent } from '../../../shared/ui/bo-topbar/bo-topbar.compon
 import { ToastService } from '../../../shared/ui/toast.service';
 import { holderStatus } from '../holder-status';
 
-type Modal = null | 'issue' | 'deposit' | 'block-client' | { card: Card } | { closing: Card };
+type Modal = null | 'issue' | 'deposit' | 'block-client' | 'reset-ecode' | { card: Card } | { closing: Card };
 
 /**
  * G-04 · Fiche client — /agent/clients/:id, with G-05 · Émettre une carte (modal).
@@ -62,6 +62,7 @@ export class ClientFileComponent implements OnInit {
     if (m === 'issue') { return this.issued() ? 'Carte émise' : 'Émettre une carte'; }
     if (m === 'deposit') { return 'Déposer de l’argent'; }
     if (m === 'block-client') { return 'Bloquer le client ?'; }
+    if (m === 'reset-ecode') { return 'Réinitialiser l\'e-code ?'; }
     if (this.closingOf(m)) { return 'Clôturer la carte prépayée ?'; }
     return 'Bloquer la carte ?';
   });
@@ -221,6 +222,18 @@ export class ClientFileComponent implements OnInit {
     this.api.unblockCard(c.id).subscribe({
       next: (u) => { this.busy.set(false); this.patch(u); this.toast.show('Carte débloquée'); },
       error: (e) => { this.busy.set(false); this.toast.show(errorMessage(e), 'err'); }
+    });
+  }
+
+  /** CFL-167: the client forgot his e-code or locked it; he chooses a new one in his app. */
+  protected resetEcode(): void {
+    const f = this.file();
+    if (!f) { return; }
+    this.busy.set(true);
+    this.modalError.set(null);
+    this.api.resetEcode(f.holder.id).subscribe({
+      next: () => { this.busy.set(false); this.modal.set(null); this.toast.show('E-code réinitialisé : le client en choisira un nouveau'); },
+      error: (e) => { this.busy.set(false); this.modalError.set(errorMessage(e)); }
     });
   }
 

@@ -6,7 +6,8 @@ import { AuthService } from '../../core/auth/auth.service';
 import { formatAmount, uuid } from '../../core/format';
 import { UserProfile } from '../../core/models/auth.model';
 import {
-  Account, Card, CardLimits, Cardholder, Operation, OperationFilter, OtpChallenge, VirtualCardRequest, VirtualCardReveal, WalletQr
+  Account, Card, CardDetails, CardLimits, Cardholder, ECodeStatus, Operation, OperationFilter, OtpChallenge, VirtualCardRequest,
+  VirtualCardReveal, WalletQr
 } from '../../core/models/bank.model';
 import { BackendAccount, BackendCardholder, toAccount, toCardholder } from './account-mapper';
 import { WALLET_QR_PREFIX, WalletKeys, cryptogram, newDeviceId } from './wallet-keys';
@@ -109,6 +110,12 @@ export abstract class ClientApi {
   abstract addToWallet(cardId: string): Observable<Card>;
   abstract removeFromWallet(cardId: string): Observable<Card>;
   abstract walletQr(cardId: string): Observable<WalletQr>;
+  /** CFL-167: whether the holder has chosen his e-code, and whether it is locked. */
+  abstract ecodeStatus(): Observable<ECodeStatus>;
+  /** CFL-167: the holder chooses his e-code (6 digits), once. */
+  abstract createEcode(code: string): Observable<void>;
+  /** CFL-167: the card's full details after the right e-code. 422 ECODE_INVALID, 423 ECODE_LOCKED, 409 ECODE_NOT_SET. */
+  abstract cardDetails(cardId: string, code: string): Observable<CardDetails>;
 }
 
 @Injectable()
@@ -278,6 +285,24 @@ export class HttpClientApi extends ClientApi {
         return this.card(cardId);
       })
     );
+  }
+
+  /** Exists (CFL-167): GET /api/cardholders/me/ecode. */
+  ecodeStatus(): Observable<ECodeStatus> {
+    return this.http.get<ECodeStatus>(`${this.base}/cardholders/me/ecode`);
+  }
+
+  /** Exists (CFL-167): PUT /api/cardholders/me/ecode, 204. card-service keeps a BCrypt hash only. */
+  createEcode(code: string): Observable<void> {
+    return this.http.put<void>(`${this.base}/cardholders/me/ecode`, { code });
+  }
+
+  /**
+   * Exists (CFL-167): POST /api/cards/{id}/details. A POST so the e-code stays out of URLs; card-service answers
+   * with Cache-Control: no-store. The answer is never stored by the app: the screen drops it when hidden.
+   */
+  cardDetails(cardId: string, code: string): Observable<CardDetails> {
+    return this.http.post<CardDetails>(`${this.base}/cards/${cardId}/details`, { code });
   }
 
   /**
@@ -457,6 +482,50 @@ export class MockClientApi extends ClientApi {
     }
     card.walletToken = undefined;
     return mockDelay(card, 600);
+  }
+
+  /** CFL-167 mock: the e-code lives in memory for the session, like card-service's hash; 5 wrong tries lock it. */
+  private ecode: { code: string; failures: number } | null = null;
+
+  ecodeStatus(): Observable<ECodeStatus> {
+    return mockDelay({ set: this.ecode !== null, locked: (this.ecode?.failures ?? 0) >= 5 }, 300);
+  }
+
+  createEcode(code: string): Observable<void> {
+    if (!/^[0-9]{6}$/.test(code)) {
+      return mockError(400, 'VALIDATION_ERROR', 'L\'e-code doit contenir 6 chiffres');
+    }
+    if (this.ecode) {
+      return mockError(409, 'ECODE_ALREADY_SET', 'Vous avez déjà un e-code. Oublié ? Demandez sa réinitialisation à votre agence');
+    }
+    this.ecode = { code, failures: 0 };
+    return mockDelay(undefined as void, 500);
+  }
+
+  cardDetails(cardId: string, code: string): Observable<CardDetails> {
+    const card = this.bank.card(cardId);
+    if (!card) {
+      return mockError(404, 'NOT_FOUND', 'Carte introuvable.');
+    }
+    if (!this.ecode) {
+      return mockError(409, 'ECODE_NOT_SET', 'Créez d\'abord votre e-code');
+    }
+    if (this.ecode.failures >= 5) {
+      return mockError(423, 'ECODE_LOCKED', 'E-code bloqué après 5 essais incorrects : demandez sa réinitialisation à votre agence');
+    }
+    if (code !== this.ecode.code) {
+      this.ecode.failures++;
+      const left = 5 - this.ecode.failures;
+      return left === 0
+        ? mockError(423, 'ECODE_LOCKED', 'E-code bloqué après 5 essais incorrects : demandez sa réinitialisation à votre agence')
+        : mockError(422, 'ECODE_INVALID', `E-code incorrect : ${left} essai(s) restant(s)`);
+    }
+    this.ecode.failures = 0;
+    // Demo number built from the masked one (same first 6 and last 4), never a real card.
+    const digits = card.maskedPan.replace(/\*/g, '0');
+    const expiry = card.expiryMonth && card.expiryYear
+      ? `${card.expiryMonth.toString().padStart(2, '0')}/${(card.expiryYear % 100).toString().padStart(2, '0')}` : '12/29';
+    return mockDelay<CardDetails>({ cardId, pan: digits, expiry, cvv: '123', cvvAvailable: true }, 700);
   }
 
   walletQr(cardId: string): Observable<WalletQr> {

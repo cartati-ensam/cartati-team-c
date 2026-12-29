@@ -4,7 +4,7 @@ import java.security.SecureRandom;
 
 import org.springframework.stereotype.Component;
 
-/** Generates card numbers (BIN + random digits + Luhn check digit), CVVs and masked numbers. */
+/** Generates card numbers (BIN + random digits + Luhn check digit) and masked numbers. The CVV is derived: CardCrypto. */
 @Component
 public class CardNumberGenerator {
 
@@ -19,11 +19,6 @@ public class CardNumberGenerator {
             payload.append(random.nextInt(10));
         }
         return payload.toString() + Luhn.checkDigit(payload.toString());
-    }
-
-    /** A 3-digit CVV, 000 to 999. */
-    public String generateCvv() {
-        return String.format("%03d", random.nextInt(1000));
     }
 
     /** 497010******1234: first 6 and last 4 digits only. The only form allowed outside card_db. */

@@ -102,6 +102,8 @@ export abstract class AgentApi {
   /** CFL-123: closes a prepaid card; its balance goes to targetAccountId (a current account) or in cash. */
   abstract closePrepaidCard(cardId: string, targetAccountId?: string): Observable<PrepaidClosure>;
   abstract blockClient(userId: string): Observable<UserProfile>;
+  /** CFL-167: resets the holder's e-code (forgotten or locked); the agent never sees it, the client chooses a new one. */
+  abstract resetEcode(holderId: string): Observable<void>;
 }
 
 interface CreatedUserResponse { user: UserProfile; temporaryPassword: string }
@@ -261,6 +263,11 @@ export class HttpAgentApi extends AgentApi {
   blockClient(userId: string): Observable<UserProfile> {
     return this.http.patch<UserProfile>(`${this.base}/users/${userId}/block`, {});
   }
+
+  /** Exists (CFL-167): DELETE /api/cardholders/{id}/ecode, AGENT or ADMIN, 204 (also with nothing to reset). */
+  resetEcode(holderId: string): Observable<void> {
+    return this.http.delete<void>(`${this.base}/cardholders/${holderId}/ecode`);
+  }
 }
 
 @Injectable()
@@ -408,6 +415,11 @@ export class MockAgentApi extends AgentApi {
 
   unblockCard(cardId: string): Observable<Card> {
     return this.setCard(cardId, 'ACTIVE');
+  }
+
+  /** CFL-167 mock: nothing to check, the e-code lives in the client's mock session. */
+  resetEcode(_holderId: string): Observable<void> {
+    return mockDelay(undefined as void, 500);
   }
 
   closePrepaidCard(cardId: string, targetAccountId?: string): Observable<PrepaidClosure> {

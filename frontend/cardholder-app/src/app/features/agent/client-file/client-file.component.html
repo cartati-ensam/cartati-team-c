@@ -14,6 +14,7 @@
     <div class="row" style="margin-left:auto;flex-wrap:wrap;gap:10px">
       <button type="button" class="btn btn-white" (click)="openDeposit()" [disabled]="f.accounts.length === 0">Déposer de l'argent</button>
       <button type="button" class="btn btn-bank" style="box-shadow:none" (click)="openIssue()" [disabled]="f.holder.status === 'BLOCKED'">Émettre une carte</button>
+      <button type="button" class="btn btn-white" (click)="modal.set('reset-ecode')">Réinitialiser l'e-code</button>
       @if (f.holder.status === 'ACTIVE') {
         <button type="button" class="btn blockc" (click)="modal.set('block-client')">Bloquer le client</button>
       }
@@ -116,6 +117,13 @@
         @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
         <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
           <button type="button" class="btn btn-bank" [disabled]="busy() || !amountMinor()" (click)="doDeposit()">@if (busy()) { <span class="spin"></span> } Déposer {{ amountMinor() ? mad(amountMinor()!) : '' }}</button></div>
+      }
+
+      @if (m === 'reset-ecode') {
+        <span class="muted" style="font-size:14px;line-height:1.5">L'e-code du client sert à afficher les données de ses cartes. Réinitialisez-le s'il l'a oublié ou s'il est bloqué après 5 essais : vous ne le voyez jamais, le client en choisira un nouveau dans son application. Vérifiez d'abord son identité.</span>
+        @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }
+        <div class="row" style="gap:10px;justify-content:flex-end"><button type="button" class="btn btn-white" (click)="close()">Annuler</button>
+          <button type="button" class="btn btn-bank" [disabled]="busy()" (click)="resetEcode()">@if (busy()) { <span class="spin"></span> } Réinitialiser</button></div>
       }
 
       @if (m === 'block-client') {

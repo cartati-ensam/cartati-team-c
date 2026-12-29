@@ -25,6 +25,9 @@ import com.cartati.card.config.CardProperties;
  *       A plain SHA-256 would be broken by brute force, since a card number has few unknown digits.</li>
  *   <li>cvv_hmac = HMAC-SHA256(key, "CVV|" + pan + "|" + cvv): the CVV is bound to its card and can
  *       only be compared, never read back. The issuer's live card-check uses the same formula.</li>
+ *   <li>CFL-167: the CVV itself is DERIVED, never stored, as a real issuer does: 3 digits computed with the
+ *       secret key from the number and the expiry ({@link #derivedCvv}). card-service can compute it again to
+ *       show it to the holder; without the key nobody can.</li>
  * </ul>
  * Never log the values that go in or out of this class.
  */
@@ -80,6 +83,17 @@ public class CardCrypto {
         return hmacHex("PAN|" + pan);
     }
 
+    /**
+     * CFL-167: the CVV of a card, computed from its number and expiry with the HMAC key: HMAC-SHA256(key,
+     * "CVV-DERIVE|" + pan + "|" + MM + YYYY), first 8 bytes as a number, modulo 1000, on 3 digits. The same card
+     * always gives the same CVV, so it never needs to be stored.
+     */
+    public String derivedCvv(String pan, int expiryMonth, int expiryYear) {
+        byte[] mac = hmac("CVV-DERIVE|" + pan + "|" + String.format("%02d%04d", expiryMonth, expiryYear));
+        long value = ByteBuffer.wrap(mac, 0, Long.BYTES).getLong();
+        return String.format("%03d", Math.floorMod(value, 1000L));
+    }
+
     public String cvvHmac(String pan, String cvv) {
         return hmacHex("CVV|" + pan + "|" + cvv);
     }
@@ -95,10 +109,14 @@ public class CardCrypto {
     }
 
     private String hmacHex(String value) {
+        return HexFormat.of().formatHex(hmac(value));
+    }
+
+    private byte[] hmac(String value) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(hmacKey);
-            return HexFormat.of().formatHex(mac.doFinal(value.getBytes(StandardCharsets.US_ASCII)));
+            return mac.doFinal(value.getBytes(StandardCharsets.US_ASCII));
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("HMAC failed", e);
         }
