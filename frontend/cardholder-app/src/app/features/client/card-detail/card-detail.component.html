@@ -1,5 +1,5 @@
 <div class="mscroll">
-  <div class="mpage" style="padding-bottom:32px">
+  <div class="mpage detail" style="padding-bottom:32px">
     <header class="mhead">
       <a routerLink="/cartes" class="glass back-btn" aria-label="Retour"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></a>
       <b style="font-size:18px">{{ title() }}</b>
@@ -10,7 +10,7 @@
     }
 
     @if (card(); as c) {
-      <div class="col" style="align-items:center;gap:10px">
+      <div class="col card-col" style="align-items:center;gap:10px">
         <button class="flip" type="button" (click)="back.set(!back())" [attr.aria-label]="back() ? 'Voir le recto de la carte' : 'Retourner la carte'">
           <div class="flip-in" [class.back]="back()">
             <div class="cv face {{ cls() }}">

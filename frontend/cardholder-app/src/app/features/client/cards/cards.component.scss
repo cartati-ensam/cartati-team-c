@@ -3,3 +3,9 @@
 .slot + .slot { margin-top: -152px; }
 .slot:hover, .slot:focus-visible { transform: translateY(-6px); }
 @media (min-width: 440px) { .slot + .slot { margin-top: -180px; } }
+
+@media (min-width: 1024px) {
+  .new-v { align-self: flex-start; padding: 0 26px; }
+  .stack { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 340px)); gap: 22px; }
+  .slot + .slot { margin-top: 0; }
+}

@@ -100,3 +100,14 @@ tr.click { cursor: pointer; }
   .bo { padding: 12px; }
   .side { position: static; flex-direction: row !important; width: auto !important; border-radius: 24px !important; padding: 6px 10px !important; flex-wrap: wrap; }
 }
+
+/* Desktop (≥ 1024 px): the cardholder space next to its sidebar. Pages get wider, no room kept for the
+   bottom tab bar, and bottom sheets become centred dialogs. Phones keep the 390 px design above. */
+@media (min-width: 1024px) {
+  .mpage { max-width: 860px; padding: 36px 40px 48px; gap: 18px; }
+  .mpage.wide { max-width: 1180px; }
+  .mhead h1 { font-size: 30px; }
+  .sheet-backdrop { align-items: center; }
+  .sheet { max-width: 520px; border-radius: 28px; padding: 22px 26px 26px; }
+  .sheet .grip { display: none; }
+}

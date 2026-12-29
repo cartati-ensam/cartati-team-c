@@ -15,3 +15,18 @@
 .qa .i { width: 54px; height: 54px; border-radius: 18px; display: flex; align-items: center; justify-content: center; }
 .qa .prim { background: linear-gradient(180deg, var(--a500), var(--a700)); box-shadow: 0 10px 20px -10px var(--a-sh); }
 .ops { margin: 0 16px; padding: 16px 18px; display: flex; flex-direction: column; gap: 2px; }
+.lcol { display: contents; }
+
+@media (min-width: 1024px) {
+  .page { max-width: 1180px; padding: 36px 40px 48px; display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; gap: 22px 28px; }
+  .hd, .err-box { grid-column: 1 / -1; }
+  .hd { padding: 0; }
+  .lcol { display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+  .bal, .ops { margin: 0; }
+  .bal { padding: 26px 28px; }
+  .big { font-size: 46px; }
+  .rail { padding: 4px 4px 18px; }
+  .lcol > .col > .row:first-child { padding: 0 4px !important; }
+  .qas { padding: 0 4px; justify-content: flex-start; gap: 22px; }
+  .ops { padding: 20px 22px; position: sticky; top: 0; }
+}

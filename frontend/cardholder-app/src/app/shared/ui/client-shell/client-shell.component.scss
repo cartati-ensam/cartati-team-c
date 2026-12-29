@@ -1,4 +1,24 @@
 .cshell { position: fixed; inset: 0; display: flex; flex-direction: column; }
-.cbody { flex: 1; position: relative; min-height: 0; }
+.cbody { flex: 1; position: relative; min-height: 0; min-width: 0; }
 .cbody > ::ng-deep :not(router-outlet) { display: block; height: 100%; }
 .tabbar { position: absolute; bottom: 18px; left: 50%; transform: translateX(-50%); width: calc(100% - 28px); max-width: 452px; margin: 0; z-index: 20; animation: rise 420ms var(--e-out); }
+
+/* Desktop sidebar: hidden on phones and tablets in portrait. */
+.cside { display: none; }
+
+@media (min-width: 1024px) {
+  .cshell { flex-direction: row; }
+  .tabbar { display: none; }
+  .cside { display: flex; flex-direction: column; gap: 4px; width: 248px; flex: none; margin: 20px 0 20px 20px; padding: 18px 14px; border-radius: 28px; color: var(--a900); overflow-y: auto; }
+  .brand { display: flex; align-items: center; gap: 12px; padding: 4px 8px 16px; text-decoration: none; color: inherit; }
+  .logo { width: 40px; height: 40px; border-radius: 12px; background: linear-gradient(135deg, var(--a500), var(--a700)); display: flex; align-items: center; justify-content: center; flex: none; }
+  .who { display: flex; align-items: center; gap: 10px; padding: 12px 10px; margin-bottom: 10px; border-radius: 18px; background: rgba(255, 255, 255, .45); }
+  .av { width: 38px; height: 38px; border-radius: 50%; background: linear-gradient(135deg, var(--a500), var(--a700)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 13px; flex: none; }
+  .item { display: flex; align-items: center; gap: 12px; height: 46px; padding: 0 14px; border-radius: 14px; text-decoration: none; color: var(--a900); font-size: 14px; font-weight: 600; border: 0; background: transparent; font-family: inherit; cursor: pointer; text-align: left; transition: background var(--t-base) var(--e-out), color var(--t-base) var(--e-out); }
+  .item svg { flex: none; opacity: .8; }
+  .item:hover { background: rgba(255, 255, 255, .55); }
+  .item.on { background: linear-gradient(180deg, var(--a500), var(--a700)); color: #fff; box-shadow: 0 10px 20px -12px var(--a-sh); }
+  .item.on svg { opacity: 1; }
+  .item.out { color: #9F1239; }
+  .item.out:hover { background: rgba(185, 28, 28, .08); }
+}
