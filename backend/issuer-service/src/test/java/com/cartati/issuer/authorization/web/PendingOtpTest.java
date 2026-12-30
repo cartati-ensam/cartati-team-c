@@ -116,7 +116,7 @@ class PendingOtpTest {
                 .andExpect(jsonPath("$.currency").value("MAD"))
                 .andExpect(jsonPath("$.merchantId").value("M-001"))
                 .andExpect(jsonPath("$.maskedPan").value(MASKED_PAN))
-                .andExpect(jsonPath("$.expiresAt").value("2027-02-14T10:05:00Z"));
+                .andExpect(jsonPath("$.expiresAt").value("2027-02-14T10:03:00Z"));
     }
 
     @Test
@@ -214,7 +214,7 @@ class PendingOtpTest {
     void an_expired_code_is_not_shown() throws Exception {
         payments.authorize(onlinePayment(20_000L));
 
-        clock.advance(Duration.ofMinutes(5));   // valid until 10:05, exactly
+        clock.advance(Duration.ofMinutes(3));   // valid until 10:03, exactly
 
         pending(owner).andExpect(status().isNoContent());
     }
@@ -223,10 +223,10 @@ class PendingOtpTest {
     void the_cleanup_wipes_only_the_expired_codes() {
         AuthorizationRequest old = onlinePayment(10_000L);
         payments.authorize(old);
-        clock.advance(Duration.ofMinutes(4));
+        clock.advance(Duration.ofMinutes(2));
         AuthorizationRequest recent = onlinePayment(20_000L);
         payments.authorize(recent);
-        clock.advance(Duration.ofMinutes(2));   // 10:06: the first one expired, the second one not
+        clock.advance(Duration.ofMinutes(2));   // 10:04: the first one expired, the second one not
 
         new OtpCodeCleanup(challenges, transaction, clock).forgetExpiredCodes();
 

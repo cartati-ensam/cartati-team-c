@@ -293,7 +293,7 @@ class AuthorizationServiceTest {
         assertThat(hash).matches("^[0-9a-f]{64}$").doesNotContain(OTP);
         assertThat(jdbc.queryForObject("SELECT expires_at FROM otp_challenges WHERE transaction_id = ?",
                 OffsetDateTime.class, request.transactionId()).toInstant())
-                .isEqualTo(clock.instant().plus(Duration.ofMinutes(5)));
+                .isEqualTo(clock.instant().plus(Duration.ofMinutes(3)));
         assertThat(attempts(request)).isZero();
     }
 
@@ -416,7 +416,7 @@ class AuthorizationServiceTest {
         AuthorizationRequest request = ecommerce(20_000L);
         service.authorize(request);
 
-        clock.advance(Duration.ofMinutes(6));
+        clock.advance(Duration.ofMinutes(3));
 
         assertRefused(service.authorize(withOtp(request, OTP)), RefusalCode.OTP_INVALIDE);
     }
@@ -426,7 +426,7 @@ class AuthorizationServiceTest {
         AuthorizationRequest request = ecommerce(20_000L);
         service.authorize(request);
 
-        clock.advance(Duration.ofMinutes(5).minusSeconds(1));
+        clock.advance(Duration.ofMinutes(3).minusSeconds(1));
 
         assertThat(service.authorize(withOtp(request, OTP)).status()).isEqualTo(AuthorizationStatus.AUTORISEE);
     }

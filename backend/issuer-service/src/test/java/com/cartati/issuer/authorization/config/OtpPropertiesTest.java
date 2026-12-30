@@ -23,21 +23,21 @@ class OtpPropertiesTest {
     @Test
     void the_values_of_application_yml_are_read() {
         runner.withPropertyValues("cartati.otp.secret=" + GOOD_SECRET, "cartati.otp.encryption-key=" + GOOD_KEY,
-                        "cartati.otp.ttl=5m", "cartati.otp.max-attempts=3")
+                        "cartati.otp.ttl=3m", "cartati.otp.max-attempts=3")
                 .run(context -> {
                     OtpProperties otp = context.getBean(OtpProperties.class);
                     assertThat(otp.secret()).isEqualTo(GOOD_SECRET);
-                    assertThat(otp.ttl()).isEqualTo(Duration.ofMinutes(5));
+                    assertThat(otp.ttl()).isEqualTo(Duration.ofMinutes(3));
                     assertThat(otp.maxAttempts()).isEqualTo(3);
                 });
     }
 
     @Test
-    void without_ttl_and_attempts_the_defaults_are_5_minutes_and_3_attempts() {
+    void without_ttl_and_attempts_the_defaults_are_3_minutes_and_3_attempts() {
         runner.withPropertyValues("cartati.otp.secret=" + GOOD_SECRET, "cartati.otp.encryption-key=" + GOOD_KEY)
                 .run(context -> {
                     OtpProperties otp = context.getBean(OtpProperties.class);
-                    assertThat(otp.ttl()).isEqualTo(Duration.ofMinutes(5));
+                    assertThat(otp.ttl()).isEqualTo(Duration.ofMinutes(3));
                     assertThat(otp.maxAttempts()).isEqualTo(3);
                 });
     }
@@ -80,7 +80,7 @@ class OtpPropertiesTest {
 
     @Test
     void the_keys_never_appear_in_the_text_of_the_settings() {
-        OtpProperties otp = new OtpProperties(GOOD_SECRET, GOOD_KEY, Duration.ofMinutes(5), 3);
+        OtpProperties otp = new OtpProperties(GOOD_SECRET, GOOD_KEY, Duration.ofMinutes(3), 3);
 
         assertThat(otp.toString()).doesNotContain(GOOD_SECRET).doesNotContain(GOOD_KEY)
                 .contains("secret=***").contains("encryptionKey=***");

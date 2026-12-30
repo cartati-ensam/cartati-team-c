@@ -25,7 +25,7 @@ import jakarta.validation.constraints.Size;
  * @param encryptionKey AES-256 key used to keep the code encrypted until the cardholder reads it in the app
  *                    (CFL-84). Read from the environment variable OTP_ENCRYPTION_KEY: 32 random bytes in
  *                    Base64. A separate key from the HMAC one: each key has one job.
- * @param ttl         how long a code stays valid (5 minutes)
+ * @param ttl         how long a code stays valid (3 minutes, like the countdown of the two screens)
  * @param maxAttempts wrong codes allowed before the refusal OTP_INVALIDE. At most 3:
  *                    otp_challenges.attempts is CHECK (attempts BETWEEN 0 AND 3)
  */
@@ -34,7 +34,7 @@ import jakarta.validation.constraints.Size;
 public record OtpProperties(
         @NotBlank @Size(min = 32) String secret,
         @NotBlank String encryptionKey,
-        @NotNull @DurationMin(seconds = 1) @DefaultValue("5m") Duration ttl,
+        @NotNull @DurationMin(seconds = 1) @DefaultValue("3m") Duration ttl,
         @Min(1) @Max(3) @DefaultValue("3") int maxAttempts) {
 
     private static final int KEY_BYTES = 32;
