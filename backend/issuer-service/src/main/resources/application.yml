@@ -70,7 +70,7 @@ cartati:
   otp:
     secret: ${OTP_HMAC_SECRET}     # no default on purpose: the service does not start without the key
     encryption-key: ${OTP_ENCRYPTION_KEY}   # CFL-84, 32 random bytes in Base64. No default either
-    ttl: 5m                        # validity of a code
+    ttl: 3m                        # validity of a code. Same 3 minutes as the countdown of merchant-web and cardholder-app
     max-attempts: 3                # wrong codes allowed, then OTP_INVALIDE
   # CFL-84: every minute, wipe the encrypted codes that expired without being used. See OtpCodeCleanup.
   otp-cleanup:
