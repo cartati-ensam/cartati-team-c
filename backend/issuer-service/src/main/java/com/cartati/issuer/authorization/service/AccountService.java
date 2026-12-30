@@ -1,6 +1,7 @@
 package com.cartati.issuer.authorization.service;
 
 import java.time.Clock;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -25,10 +26,11 @@ import com.cartati.issuer.authorization.repository.AccountRepository;
  * <pre>
  * open:  Idempotency-Key already used?  same data -> the same account;  other data -> 409
  *        else a new empty ACTIVE account, owner = ownerUserId, agent = X-User-Id of the call
+ * list:  every account of one cardholder, for the client file of the agency (AGENT or ADMIN, checked by the controller)
  * find:  unknown -> 404;  not the caller's -> 403;  else balance, hold and available
  * </pre>
  *
- * Money only moves through an authorization (reservation), never through these two operations.
+ * Money only moves through an authorization (reservation), never through these operations.
  */
 @Service
 public class AccountService {
@@ -63,6 +65,16 @@ public class AccountService {
         }
         log.info("Compte ouvert : accountId={} type={} par l'agent {}", saved.getId(), saved.getAccountType(), agentId);
         return AccountResponse.of(saved);
+    }
+
+    /**
+     * Every account of a cardholder, oldest first; an empty list when there is none. Read-only.
+     * The caller must already be known to be an AGENT or ADMIN.
+     */
+    public List<AccountResponse> listForOwner(UUID ownerUserId) {
+        return accounts.findByOwnerUserIdOrderByCreatedAtAscIdAsc(ownerUserId).stream()
+                .map(AccountResponse::of)
+                .toList();
     }
 
     /** The balance of an account, for its owner only. Read-only. */

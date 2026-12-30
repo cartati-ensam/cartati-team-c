@@ -70,6 +70,19 @@ class CardCryptoTest {
     }
 
     @Test
+    void the_random_cvv_of_an_old_card_is_found_again_with_the_key_only() {
+        CardCrypto otherKey = new CardCrypto(new CardProperties("497010", 3, KEY_1, KEY_1));
+        String derived = crypto.derivedCvv(PAN, 12, 2029);
+
+        assertThat(crypto.cvvOf(PAN, 12, 2029, crypto.cvvHmac(PAN, derived))).contains(derived);
+        for (String random : new String[] {"000", "007", "358", "999"}) {
+            String stored = crypto.cvvHmac(PAN, random);
+            assertThat(crypto.cvvOf(PAN, 12, 2029, stored)).contains(random);
+            assertThat(otherKey.cvvOf(PAN, 12, 2029, stored)).as("another key finds nothing").isEmpty();
+        }
+    }
+
+    @Test
     void a_short_key_is_refused_at_startup() {
         assertThatThrownBy(() -> new CardCrypto(new CardProperties("497010", 3, "c2hvcnQ=", KEY_2)))
                 .isInstanceOf(IllegalStateException.class)

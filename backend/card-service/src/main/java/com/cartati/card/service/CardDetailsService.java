@@ -36,8 +36,9 @@ import com.cartati.card.repository.HolderECodeRepository;
  * <ul>
  *   <li><b>E-code</b>: 6 digits chosen by the holder, kept as a BCrypt hash only. 5 wrong tries in a row lock it;
  *       an AGENT or ADMIN resets it at the counter without ever seeing it, and the holder chooses a new one.</li>
- *   <li><b>CVV</b>: never stored. It is computed again from the number and expiry ({@link CardCrypto#derivedCvv});
- *       a card issued before CFL-167 had a random CVV, so for it the answer says the CVV is not available.</li>
+ *   <li><b>CVV</b>: never stored. It is computed again from the number and expiry ({@link CardCrypto#derivedCvv}).
+ *       A card issued before CFL-167 has a random CVV: {@link CardCrypto#cvvOf} finds that same CVV again. The card is
+ *       never changed, so its CVV is the same at every display.</li>
  *   <li><b>Who</b>: the card's own holder only, never staff (same rule as the wallet). Each display is recorded
  *       in card_detail_views.</li>
  * </ul>
@@ -145,13 +146,13 @@ public class CardDetailsService {
         }
 
         String pan = crypto.decryptPan(card.getPanEncrypted());
-        String cvv = crypto.derivedCvv(pan, card.getExpiryMonth(), card.getExpiryYear());
-        boolean cvvAvailable = crypto.cvvMatches(pan, cvv, card.getCvvHmac());
+        String cvv = crypto.cvvOf(pan, card.getExpiryMonth(), card.getExpiryYear(), card.getCvvHmac()).orElse(null);
+        boolean cvvAvailable = cvv != null;
         log.info("Données de carte affichées cardId={} pan={} cvvDisponible={}", card.getId(), card.getPanMasked(),
                 cvvAvailable);
         return new CardDetailsResponse(card.getId(), pan,
                 String.format("%02d/%02d", card.getExpiryMonth(), card.getExpiryYear() % 100),
-                cvvAvailable ? cvv : null, cvvAvailable, holderName(holder));
+                cvv, cvvAvailable, holderName(holder));
     }
 
     /** Runs inside the transaction: counts the try, records the display on success. */

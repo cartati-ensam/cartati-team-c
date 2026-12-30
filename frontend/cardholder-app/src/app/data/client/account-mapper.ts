@@ -5,12 +5,14 @@ import { UserProfile } from '../../core/models/auth.model';
 export interface BackendCardholder { id: string; userId: string; createdAt: string }
 
 /**
- * issuer-service ISS-02, PROPOSED to P5 Btissam (see MISSING-ENDPOINTS.md): GET /api/issuer/accounts/{accountId}.
+ * issuer-service (P5 Btissam) AccountResponse: GET /api/issuer/accounts/{accountId} for the owner,
+ * GET /api/issuer/accounts?ownerUserId= for an AGENT or ADMIN.
  * available = balance − hold (money reserved by a payment not captured yet).
  */
 export interface BackendAccount {
   id: string;
   type: 'CHECKING' | 'PREPAID';
+  status?: 'ACTIVE' | 'CLOSED';
   balanceMinor: number;
   holdMinor: number;
   availableMinor: number;
@@ -43,6 +45,6 @@ export function toAccount(account: BackendAccount, holderId: string): Account {
     number: accountNumber(account.id),
     balanceMinor: account.balanceMinor,
     reservedMinor: account.holdMinor,
-    status: 'OUVERT'
+    status: account.status === 'CLOSED' ? 'FERME' : 'OUVERT'
   };
 }

@@ -17,7 +17,8 @@ type Modal = null | 'issue' | 'deposit' | 'block-client' | 'reset-ecode' | { car
  * G-04 · Fiche client — /agent/clients/:id, with G-05 · Émettre une carte (modal).
  * Exists: GET /api/cardholders/{id} + /cards, POST /api/cards/{id}/block|unblock, GET /api/cards/{id}/limits,
  * POST /api/cards/{id}/close (CFL-123: close a prepaid card, its balance paid out in cash or to a current account).
- * Missing: accounts of a holder ISS-02, block client by an AGENT (USR-02 notes).
+ * GET /api/issuer/accounts?ownerUserId= (accounts of the client).
+ * Missing: block client by an AGENT (USR-02 notes).
  */
 @Component({
   selector: 'app-client-file',
@@ -50,7 +51,8 @@ export class ClientFileComponent implements OnInit {
   protected readonly amount = signal('');
   /** Closing a prepaid card: '' = cash at the counter, else the id of the current account that receives the balance. */
   protected readonly payoutTo = signal('');
-  protected readonly accountsNote = signal('Ouvrez un compte pour pouvoir émettre une carte.');
+  /** The accounts that can receive cash: a closed one cannot. */
+  protected readonly openAccounts = computed(() => (this.file()?.accounts ?? []).filter((a) => a.status === 'OUVERT'));
 
   protected readonly st = computed(() => holderStatus(this.file()?.holder ?? { status: 'ACTIVE' }));
   protected readonly ini = computed(() => { const h = this.file()?.holder; return h ? initials(`${h.firstName} ${h.lastName}`) : ''; });
@@ -75,10 +77,6 @@ export class ClientFileComponent implements OnInit {
     this.api.clientFile(this.id()).subscribe({
       next: (f) => {
         this.file.set(f);
-        if (f.accounts.length === 0) {
-          // In HTTP mode the accounts come from issuer-service (ISS-02), not exposed yet.
-          this.clientApi.accounts(f.holder.id).subscribe({ error: (e) => this.accountsNote.set(errorMessage(e)) });
-        }
         const reqs = Object.fromEntries(f.cards.filter((c) => c.productType !== 'VIRTUAL').map((c) => [c.id, this.clientApi.limits(c.id).pipe(catchError(() => of(null)))]));
         if (Object.keys(reqs).length) {
           forkJoin(reqs).subscribe((l) => this.limits.set(l));
@@ -99,9 +97,15 @@ export class ClientFileComponent implements OnInit {
   /** The holder's open current accounts: where the balance of a closed prepaid card can go. */
   protected readonly currentAccounts = computed(() => (this.file()?.accounts ?? []).filter((a) => a.type === 'COURANT' && a.status === 'OUVERT'));
 
-  /** The prepaid account of a card, when the screen knows it (ISS-02), to show the amount refunded. */
+  /** The prepaid account of a card, when the screen knows it, to show the amount refunded. */
   protected accountOf(c: Card): Account | undefined {
     return this.file()?.accounts.find((a) => a.id === c.accountId);
+  }
+
+  /** "•••• 1597": the physical cards that pay from this account; '' when there is none. */
+  protected cardsOn(a: Account): string {
+    return (this.file()?.cards ?? []).filter((c) => c.accountId === a.id && c.productType !== 'VIRTUAL')
+      .map((c) => `•••• ${c.maskedPan.slice(-4)}`).join(', ');
   }
 
   protected canClose(c: Card): boolean {
@@ -145,7 +149,9 @@ export class ClientFileComponent implements OnInit {
   protected openDeposit(): void {
     this.modalError.set(null);
     this.amount.set('');
-    this.accId.set(this.file()?.accounts[0]?.id ?? '');
+    // the account of a card first: money put on an account without a card cannot be spent
+    const open = this.openAccounts();
+    this.accId.set((open.find((a) => this.cardsOn(a)) ?? open[0])?.id ?? '');
     this.modal.set('deposit');
   }
 

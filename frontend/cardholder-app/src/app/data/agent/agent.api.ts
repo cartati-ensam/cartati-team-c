@@ -4,6 +4,7 @@ import { Observable, catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { environment } from '../../../environments/environment';
 import { UserProfile } from '../../core/models/auth.model';
 import { Account, Card, CardLimits, Cardholder, ProductType } from '../../core/models/bank.model';
+import { errorMessage } from '../missing-endpoint';
 import { demoTempPassword, formatAmount, relativeDate, uuid } from '../../core/format';
 import { AuthService } from '../../core/auth/auth.service';
 import { BackendAccount, toAccount } from '../client/account-mapper';
@@ -50,6 +51,8 @@ export interface ClientFile {
   holder: Cardholder;
   user?: UserProfile;
   accounts: Account[];
+  /** Set when the accounts could not be read: unknown is not the same as "no account". */
+  accountsError?: string;
   cards: Card[];
 }
 
@@ -202,15 +205,28 @@ export class HttpAgentApi extends AgentApi {
     );
   }
 
-  /** Exists: GET /api/cardholders/{id} + /cards. Name (user-service) and accounts (ISS-02) are missing from these. */
+  /**
+   * GET /api/cardholders/{id} + /cards (card-service), then the person (user-service) and their accounts (issuer-service).
+   * The file still opens when the accounts cannot be read: accountsError says why.
+   */
   clientFile(holderId: string): Observable<ClientFile> {
-    // TODO(MISSING-ENDPOINT: ISS-02) accounts of the holder.
     return forkJoin({
       holder: this.http.get<Cardholder>(`${this.base}/cardholders/${holderId}`),
       cards: this.http.get<Card[]>(`${this.base}/cardholders/${holderId}/cards`)
-    }).pipe(switchMap(({ holder, cards }) => this.http.get<UserProfile>(`${this.base}/users/${holder.userId}`).pipe(
-      map((user) => ({ holder: { ...holder, firstName: user.firstName, lastName: user.lastName, phoneNumber: user.phoneNumber, status: user.status }, user, cards, accounts: [] }))
+    }).pipe(switchMap(({ holder, cards }) => forkJoin({
+      user: this.http.get<UserProfile>(`${this.base}/users/${holder.userId}`),
+      loaded: this.accountsOf(holder)
+    }).pipe(
+      map(({ user, loaded }) => ({ holder: { ...holder, firstName: user.firstName, lastName: user.lastName, phoneNumber: user.phoneNumber, status: user.status }, user, cards, ...loaded }))
     )));
+  }
+
+  /** GET /api/issuer/accounts?ownerUserId= (AGENT or ADMIN), oldest first. The issuer keys accounts by users.id. */
+  private accountsOf(holder: Cardholder): Observable<Pick<ClientFile, 'accounts' | 'accountsError'>> {
+    return this.http.get<BackendAccount[]>(`${this.base}/issuer/accounts`, { params: { ownerUserId: holder.userId } }).pipe(
+      map((list) => ({ accounts: list.map((a) => toAccount(a, holder.id)) })),
+      catchError((e) => of({ accounts: [], accountsError: errorMessage(e) }))
+    );
   }
 
   /**

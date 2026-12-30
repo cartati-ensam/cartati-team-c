@@ -69,6 +69,12 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
         return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Accès refusé", "Ce compte n'appartient pas à l'utilisateur");
     }
 
+    /** 403: reserved to the bank's staff. */
+    @ExceptionHandler(StaffOnlyException.class)
+    public ProblemDetail handleStaffOnly(StaffOnlyException ex) {
+        return problem(HttpStatus.FORBIDDEN, "FORBIDDEN", "Accès refusé", "Réservé à un agent ou à un administrateur");
+    }
+
     /** 404: unknown account. */
     @ExceptionHandler(AccountNotFoundException.class)
     public ProblemDetail handleAccountNotFound(AccountNotFoundException ex) {
