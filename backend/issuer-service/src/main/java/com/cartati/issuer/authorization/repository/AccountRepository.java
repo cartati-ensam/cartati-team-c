@@ -1,5 +1,6 @@
 package com.cartati.issuer.authorization.repository;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -26,4 +27,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     /** The account opened with this Idempotency-Key, if any: a retried opening gets the same account. */
     Optional<Account> findByIdempotencyKey(String idempotencyKey);
+
+    /** Every account of a cardholder, closed ones included, oldest first (index idx_accounts_owner). */
+    List<Account> findByOwnerUserIdOrderByCreatedAtAscIdAsc(UUID ownerUserId);
 }

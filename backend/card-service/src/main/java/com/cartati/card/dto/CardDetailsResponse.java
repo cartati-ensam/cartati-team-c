@@ -7,8 +7,8 @@ import java.util.UUID;
  * "Cache-Control: no-store". Never logged: toString hides the number and the CVV.
  *
  * @param expiry       MM/YY, as printed on a card
- * @param cvv          null when it cannot be computed again (card issued before CFL-167, random CVV)
- * @param cvvAvailable false for such an old card: the app shows « CVV indisponible »
+ * @param cvv          null only when it cannot be found (cvv_hmac made with another key)
+ * @param cvvAvailable false in that case: the app shows « CVV indisponible »
  */
 public record CardDetailsResponse(UUID cardId, String pan, String expiry, String cvv, boolean cvvAvailable,
                                   String holderName) {

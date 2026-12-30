@@ -12,7 +12,7 @@
       <span class="num" style="font-size:14px;opacity:.75">{{ phone() }} · client depuis le {{ day(f.holder.createdAt) }} · {{ f.holder.verified === false ? 'identité à vérifier' : 'identité vérifiée' }}</span>
     </div>
     <div class="row" style="margin-left:auto;flex-wrap:wrap;gap:10px">
-      <button type="button" class="btn btn-white" (click)="openDeposit()" [disabled]="f.accounts.length === 0">Déposer de l'argent</button>
+      <button type="button" class="btn btn-white" (click)="openDeposit()" [disabled]="openAccounts().length === 0">Déposer de l'argent</button>
       <button type="button" class="btn btn-bank" style="box-shadow:none" (click)="openIssue()" [disabled]="f.holder.status === 'BLOCKED'">Émettre une carte</button>
       <button type="button" class="btn btn-white" (click)="modal.set('reset-ecode')">Réinitialiser l'e-code</button>
       @if (f.holder.status === 'ACTIVE') {
@@ -27,14 +27,20 @@
         <div class="row" style="justify-content:space-between"><span class="muted" style="font-size:13px">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · ••• {{ a.number.slice(-4) }}</span><span class="badge {{ a.status === 'OUVERT' ? 'b-card-act' : 'b-card-clo' }}" style="height:22px;font-size:11px">{{ a.status === 'OUVERT' ? 'Ouvert' : 'Fermé' }}</span></div>
         <span class="num" style="font-size:30px;font-weight:600">{{ units(a.balanceMinor) }} <span style="font-size:14px">MAD</span></span>
         @if (a.reservedMinor > 0) { <span style="font-size:12px;color:#92400E">dont {{ mad(a.reservedMinor) }} réservés</span> }
+        <span class="muted" style="font-size:12px">{{ cardsOn(a) ? 'Carte ' + cardsOn(a) : 'Aucune carte liée à ce compte' }}</span>
         @if (a.maxBalanceMinor) {
           <div style="height:6px;border-radius:3px;background:rgba(31,20,24,.1)"><div [style.width.%]="(a.balanceMinor / a.maxBalanceMinor) * 100" style="height:100%;border-radius:3px;background:var(--a600)"></div></div>
           <span class="num muted" style="font-size:11px">plafond de solde {{ mad(a.maxBalanceMinor) }}</span>
         }
       </div>
     } @empty {
-      <div class="glass kpi col" style="gap:8px"><b>Aucun compte affiché</b><span class="muted" style="font-size:13px">{{ accountsNote() }}</span>
-        <button type="button" class="btn btn-white" style="align-self:flex-start" (click)="openAccount()" [disabled]="busy()">Ouvrir un compte courant</button></div>
+      @if (f.accountsError; as e) {
+        <div class="glass kpi col" style="gap:8px"><b>Comptes indisponibles</b><span class="muted" style="font-size:13px">{{ e }}</span>
+          <button type="button" class="btn btn-white" style="align-self:flex-start" (click)="load()">Réessayer</button></div>
+      } @else {
+        <div class="glass kpi col" style="gap:8px"><b>Aucun compte</b><span class="muted" style="font-size:13px">Ouvrez un compte pour pouvoir émettre une carte.</span>
+          <button type="button" class="btn btn-white" style="align-self:flex-start" (click)="openAccount()" [disabled]="busy()">Ouvrir un compte courant</button></div>
+      }
     }
   </div>
 
@@ -95,7 +101,9 @@
               @for (a of eligible(); track a.id) { <option [value]="a.id">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · ••• {{ a.number.slice(-4) }} · {{ mad(a.balanceMinor) }}</option> }
               @if (eligible().length === 0) { <option value="">Aucun compte {{ prod() === 'PREPAID' ? 'prépayé' : 'courant' }} ouvert</option> }
             </select></span></label>
-          @if (eligible().length === 0) {
+          @if (file()?.accountsError) {
+            <div class="err-box">Les comptes du client n'ont pas pu être lus : fermez cette fenêtre et réessayez.</div>
+          } @else if (eligible().length === 0) {
             <button type="button" class="btn btn-ghost" (click)="openAccount(prod() === 'PREPAID' ? 'PREPAYE' : 'COURANT')" [disabled]="busy()">Ouvrir un compte {{ prod() === 'PREPAID' ? 'prépayé' : 'courant' }}</button>
           }
           <div class="g2">
@@ -111,7 +119,7 @@
       @if (m === 'deposit') {
         <label class="col" style="gap:6px"><span class="lbl">Compte</span><span class="field">
           <select [value]="accId()" (change)="accId.set($any($event.target).value)" style="border:0;background:transparent;font:inherit;font-size:15px;width:100%;outline:0">
-            @for (a of file()?.accounts ?? []; track a.id) { <option [value]="a.id">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · ••• {{ a.number.slice(-4) }} · {{ mad(a.balanceMinor) }}</option> }
+            @for (a of openAccounts(); track a.id) { <option [value]="a.id" [selected]="a.id === accId()">{{ a.type === 'PREPAYE' ? 'Prépayé' : 'Compte courant' }} · {{ mad(a.balanceMinor) }} · {{ cardsOn(a) ? 'carte ' + cardsOn(a) : 'aucune carte liée' }}</option> }
           </select></span></label>
         <label class="col" style="gap:6px"><span class="lbl">Montant déposé en espèces</span><span class="field focus-bank" style="height:58px"><input class="num" [value]="amount()" (input)="amount.set($any($event.target).value)" inputmode="decimal" placeholder="0,00" style="font-size:22px;font-weight:600"><b class="muted">MAD</b></span></label>
         @if (modalError(); as e) { <div class="err-box">{{ e }}</div> }

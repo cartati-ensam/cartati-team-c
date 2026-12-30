@@ -121,7 +121,7 @@ export interface ECodeStatus {
 
 /**
  * CFL-167: the full details of one of the holder's cards, after his e-code (card-service POST /api/cards/{id}/details).
- * cvv is null for a card issued before CFL-167: its CVV was random and cannot be computed again.
+ * cvv is null (cvvAvailable false) only when card-service cannot find it again.
  */
 export interface CardDetails {
   cardId: string;

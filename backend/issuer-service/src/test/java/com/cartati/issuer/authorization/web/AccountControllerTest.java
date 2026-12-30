@@ -264,6 +264,56 @@ class AccountControllerTest {
         read(id, agent).andExpect(status().isForbidden());
     }
 
+    // ── GET /api/issuer/accounts?ownerUserId= (client file of the agency) ───
+
+    @Test
+    void an_agent_or_an_admin_lists_the_accounts_of_a_client_only() throws Exception {
+        UUID first = insertAccount(owner, 500_000L, 129_900L);
+        UUID second = insertAccount(owner, 0L, 0L);
+        insertAccount(UUID.randomUUID(), 7_000L, 0L);   // another client's
+
+        for (String role : new String[] {"AGENT", "ADMIN"}) {
+            list(owner, role)
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.length()").value(2))
+                    .andExpect(jsonPath("$[0].id").value(first.toString()))   // oldest first
+                    .andExpect(jsonPath("$[0].balanceMinor").value(500_000))
+                    .andExpect(jsonPath("$[0].holdMinor").value(129_900))
+                    .andExpect(jsonPath("$[1].id").value(second.toString()));
+        }
+    }
+
+    @Test
+    void a_client_without_account_gives_an_empty_list() throws Exception {
+        list(UUID.randomUUID(), "AGENT")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(0));
+    }
+
+    @Test
+    void only_the_staff_lists_accounts() throws Exception {
+        insertAccount(owner, 1_000L, 0L);
+
+        for (String role : new String[] {"CLIENT", "MERCHANT", "ENSEIGNANT", ""}) {
+            list(owner, role)
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        }
+        mvc.perform(get(ACCOUNTS).param("ownerUserId", owner.toString())
+                        .header(AccountController.USER_ID, owner.toString()))   // no role at all, own accounts
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void listing_without_x_user_id_is_401_and_without_owner_is_400() throws Exception {
+        mvc.perform(get(ACCOUNTS).param("ownerUserId", owner.toString()).header(AccountController.USER_ROLES, "AGENT"))
+                .andExpect(status().isUnauthorized());
+        mvc.perform(get(ACCOUNTS).header(AccountController.USER_ID, agent.toString())
+                        .header(AccountController.USER_ROLES, "AGENT"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+    }
+
     // ── helpers ─────────────────────────────────────────────────────────────
 
     private ResultActions open(UUID agentId, String key, String json) throws Exception {
@@ -272,6 +322,12 @@ class AccountControllerTest {
                 .header(AccountController.IDEMPOTENCY_KEY, key)
                 .content(json);
         return mvc.perform(request);
+    }
+
+    private ResultActions list(UUID ownerUserId, String roles) throws Exception {
+        return mvc.perform(get(ACCOUNTS).param("ownerUserId", ownerUserId.toString())
+                .header(AccountController.USER_ID, agent.toString())
+                .header(AccountController.USER_ROLES, roles));
     }
 
     private ResultActions read(UUID account, UUID userId) throws Exception {

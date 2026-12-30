@@ -7,6 +7,8 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Optional;
+import java.util.stream.IntStream;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -23,11 +25,12 @@ import com.cartati.card.config.CardProperties;
  *   <li>The card number is stored encrypted with AES-256-GCM: [12-byte IV][ciphertext + tag].</li>
  *   <li>pan_hash = HMAC-SHA256(key, "PAN|" + pan): finds a card from its number without decrypting.
  *       A plain SHA-256 would be broken by brute force, since a card number has few unknown digits.</li>
- *   <li>cvv_hmac = HMAC-SHA256(key, "CVV|" + pan + "|" + cvv): the CVV is bound to its card and can
- *       only be compared, never read back. The issuer's live card-check uses the same formula.</li>
+ *   <li>cvv_hmac = HMAC-SHA256(key, "CVV|" + pan + "|" + cvv): the CVV is bound to its card.
+ *       Whoever steals the database alone learns nothing: the key is outside it. The issuer's live card-check uses the same formula.</li>
  *   <li>CFL-167: the CVV itself is DERIVED, never stored, as a real issuer does: 3 digits computed with the
  *       secret key from the number and the expiry ({@link #derivedCvv}). card-service can compute it again to
  *       show it to the holder; without the key nobody can.</li>
+ *   <li>A card issued before CFL-167 has a random CVV: {@link #cvvOf} finds it again from cvv_hmac, with the key.</li>
  * </ul>
  * Never log the values that go in or out of this class.
  */
@@ -92,6 +95,22 @@ public class CardCrypto {
         byte[] mac = hmac("CVV-DERIVE|" + pan + "|" + String.format("%02d%04d", expiryMonth, expiryYear));
         long value = ByteBuffer.wrap(mac, 0, Long.BYTES).getLong();
         return String.format("%03d", Math.floorMod(value, 1000L));
+    }
+
+    /**
+     * The CVV of a card, whatever its age, without changing anything: the derived one, or for a card issued before
+     * CFL-167 (random CVV) the only one of the 1000 possible values whose HMAC is the stored one. Takes a few
+     * milliseconds at most, and needs the HMAC key. Empty only if cvv_hmac was made with another key.
+     */
+    public Optional<String> cvvOf(String pan, int expiryMonth, int expiryYear, String storedCvvHmac) {
+        String derived = derivedCvv(pan, expiryMonth, expiryYear);
+        if (cvvMatches(pan, derived, storedCvvHmac)) {
+            return Optional.of(derived);
+        }
+        return IntStream.range(0, 1000)
+                .mapToObj(value -> String.format("%03d", value))
+                .filter(cvv -> cvvMatches(pan, cvv, storedCvvHmac))
+                .findFirst();
     }
 
     public String cvvHmac(String pan, String cvv) {

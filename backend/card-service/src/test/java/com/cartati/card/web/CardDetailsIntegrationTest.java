@@ -166,16 +166,36 @@ class CardDetailsIntegrationTest {
     }
 
     @Test
-    void a_card_issued_before_cfl_167_shows_its_number_but_not_its_cvv() throws Exception {
+    void a_card_issued_before_cfl_167_shows_its_original_cvv_the_same_every_time() throws Exception {
         JsonNode issued = issueCard();
         String cardId = issued.get("card").get("id").asText();
         String pan = issued.get("pan").asText();
-        String otherCvv = String.format("%03d", (Integer.parseInt(issued.get("cvv").asText()) + 1) % 1000);
-        jdbc.update("UPDATE cards SET cvv_hmac = ? WHERE id = ?::uuid", crypto.cvvHmac(pan, otherCvv), cardId);
+        String randomCvv = String.format("%03d", (Integer.parseInt(issued.get("cvv").asText()) + 1) % 1000);
+        String stored = crypto.cvvHmac(pan, randomCvv);
+        jdbc.update("UPDATE cards SET cvv_hmac = ? WHERE id = ?::uuid", stored, cardId);
+        setEcode(ownerId, ECODE).andExpect(status().isNoContent());
+
+        reveal(cardId, ownerId, "000000").andExpect(status().isUnprocessableEntity())
+                .andExpect(jsonPath("$.cvv").doesNotExist());
+        for (int display = 1; display <= 2; display++) {
+            reveal(cardId, ownerId, ECODE).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.pan").value(pan))
+                    .andExpect(jsonPath("$.cvvAvailable").value(true))
+                    .andExpect(jsonPath("$.cvv").value(randomCvv));
+        }
+        assertThat(jdbc.queryForObject("SELECT cvv_hmac FROM cards WHERE id = ?::uuid", String.class, cardId))
+                .as("showing the CVV never changes the card").isEqualTo(stored);
+        verify(pan, issued.get("card").get("expiryMonth").asInt(), issued.get("card").get("expiryYear").asInt(), randomCvv)
+                .andExpect(jsonPath("$.result").value("OK"));
+    }
+
+    @Test
+    void a_cvv_made_with_another_key_is_said_unavailable() throws Exception {
+        String cardId = issueCard().get("card").get("id").asText();
+        jdbc.update("UPDATE cards SET cvv_hmac = ? WHERE id = ?::uuid", "0".repeat(64), cardId);
         setEcode(ownerId, ECODE).andExpect(status().isNoContent());
 
         reveal(cardId, ownerId, ECODE).andExpect(status().isOk())
-                .andExpect(jsonPath("$.pan").value(pan))
                 .andExpect(jsonPath("$.cvvAvailable").value(false))
                 .andExpect(jsonPath("$.cvv").doesNotExist());
     }
@@ -208,6 +228,13 @@ class CardDetailsIntegrationTest {
                         .content(json.writeValueAsString(Map.of("holderId", holderId,
                                 "accountId", UUID.randomUUID().toString()))))
                 .andExpect(status().isCreated()));
+    }
+
+    private ResultActions verify(String pan, int month, int year, String cvv) throws Exception {
+        return mvc.perform(post("/internal/v1/cards/verify").contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsString(Map.of("transactionId", UUID.randomUUID().toString(), "pan", pan,
+                        "expiry", String.format("%02d/%02d", month, year % 100), "cvv", cvv, "amountMinor", 1000))))
+                .andExpect(status().isOk());
     }
 
     private ResultActions setEcode(String userId, String code) throws Exception {

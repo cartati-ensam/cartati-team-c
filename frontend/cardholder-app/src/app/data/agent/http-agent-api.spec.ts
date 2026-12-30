@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { AuthService } from '../../core/auth/auth.service';
 import { CardLimits } from '../../core/models/bank.model';
 import { Page, HttpClientApi } from '../client/client.api';
-import { AgentStats, ClientRow, HttpAgentApi } from './agent.api';
+import { AgentStats, ClientFile, ClientRow, HttpAgentApi } from './agent.api';
 
 /** CFL-155: the agent search and counters, and the limit bounds, against a fake card-service. */
 describe('card-service calls of CFL-155', () => {
@@ -49,6 +49,35 @@ describe('card-service calls of CFL-155', () => {
     expect(only.holder.status).toBe('BLOCKED');
     expect(only.cardCount).toBe(1);
     expect(only.lastAction).toContain('Carte émise');
+  });
+
+  function openFile(): () => ClientFile | undefined {
+    let file: ClientFile | undefined;
+    agent.clientFile('h1').subscribe((f) => (file = f));
+    http.expectOne(`${api}/cardholders/h1`).flush({ id: 'h1', userId: 'u1', createdAt: '2026-12-01T09:00:00Z' });
+    http.expectOne(`${api}/cardholders/h1/cards`).flush([{ id: 'c1', accountId: 'a1', maskedPan: '497010******1234' }]);
+    http.expectOne(`${api}/users/u1`).flush({ id: 'u1', firstName: 'Amina', lastName: 'Alaoui', phoneNumber: '0612345678', status: 'ACTIVE' });
+    return () => file;
+  }
+  const accountsCall = () => http.expectOne((r) => r.url === `${api}/issuer/accounts` && r.params.get('ownerUserId') === 'u1');
+
+  it('clientFile() loads the real accounts of the client, by users.id', () => {
+    const file = openFile();
+    accountsCall().flush([
+      { id: 'a1', type: 'CHECKING', status: 'ACTIVE', balanceMinor: 500000, holdMinor: 129900, availableMinor: 370100, currency: 'MAD' },
+      { id: 'a2', type: 'PREPAID', status: 'CLOSED', balanceMinor: 0, holdMinor: 0, availableMinor: 0, currency: 'MAD' }
+    ]);
+    expect(file()?.accounts.map((a) => [a.id, a.type, a.status, a.balanceMinor, a.reservedMinor]))
+      .toEqual([['a1', 'COURANT', 'OUVERT', 500000, 129900], ['a2', 'PREPAYE', 'FERME', 0, 0]]);
+    expect(file()?.accountsError).toBeUndefined();
+  });
+
+  it('clientFile() still opens when the accounts cannot be read, and says so', () => {
+    const file = openFile();
+    accountsCall().flush({ code: 'INTERNAL_ERROR', detail: 'Erreur interne' }, { status: 500, statusText: 'Error' });
+    expect(file()?.cards.length).toBe(1);
+    expect(file()?.accounts).toEqual([]);
+    expect(file()?.accountsError).toBeTruthy();
   });
 
   it('stats() reads GET /api/cardholders/stats', () => {
