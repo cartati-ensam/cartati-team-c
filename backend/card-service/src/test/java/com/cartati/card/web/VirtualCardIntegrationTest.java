@@ -1,6 +1,7 @@
 package com.cartati.card.web;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -150,6 +151,43 @@ class VirtualCardIntegrationTest {
         String cardId = json.readTree(body).get("card").get("id").asText();
         assertThat(jdbc.queryForObject("SELECT merchant_id FROM virtual_cards WHERE card_id = ?::uuid",
                 String.class, cardId)).isNull();
+    }
+
+    @Test
+    void the_card_list_and_the_card_give_the_rules_of_a_virtual_card_only() throws Exception {
+        String body = create(request(true, 3, 150_000L, "MERCHANT-42"), UUID.randomUUID().toString(), ownerId, null)
+                .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
+        String cardId = json.readTree(body).get("card").get("id").asText();
+
+        mvc.perform(get("/api/cardholders/" + holderId + "/cards").header("X-User-Id", ownerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(cardId))
+                .andExpect(jsonPath("$[0].maxAmountMinor").value(150_000))
+                .andExpect(jsonPath("$[0].singleUse").value(true))
+                .andExpect(jsonPath("$[0].used").value(false))
+                .andExpect(jsonPath("$[0].merchantId").value("MERCHANT-42"))
+                .andExpect(jsonPath("$[0].validUntil").exists())
+                .andExpect(jsonPath("$[1].id").value(parentId))
+                .andExpect(jsonPath("$[1].maxAmountMinor").doesNotExist())
+                .andExpect(jsonPath("$[1].validUntil").doesNotExist());
+        mvc.perform(get("/api/cards/" + cardId).header("X-User-Id", ownerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.maxAmountMinor").value(150_000));
+        // still there after an action on the card
+        mvc.perform(post("/api/cards/" + cardId + "/block").header("X-User-Id", ownerId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("BLOCKED"))
+                .andExpect(jsonPath("$.maxAmountMinor").value(150_000));
+    }
+
+    @Test
+    void the_refusal_above_the_daily_limit_is_written_in_MAD() throws Exception {
+        jdbc.update("UPDATE card_limits SET daily_limit_cents = 10000 WHERE card_id = ?::uuid", parentId);
+        create(request(true, 3, 20_000L, null), UUID.randomUUID().toString(), ownerId, null)
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value(
+                        "Montant maximum au-dessus du plafond journalier de la carte (100,00 MAD)"));
     }
 
     // ── Idempotency-Key ───────────────────────────────────────────────────────

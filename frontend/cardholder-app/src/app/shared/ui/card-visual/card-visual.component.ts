@@ -30,6 +30,11 @@ export function cardTag(card: Card, wallet = false): string {
   return PRODUCT_META[card.productType].label;
 }
 
+/** An unknown amount is a dash: 0,00 would say the card is empty. */
+function amountOrDash(amountMinor?: number): string {
+  return amountMinor === undefined ? '—' : formatAmountMad(amountMinor);
+}
+
 /** Bottom-left label/value of the card face (Expire, Solde, Plafond, Utilisée, Carte). */
 export function cardMeta(card: Card, wallet = false): { label: string; value: string } {
   const pad = (n: number) => n.toString().padStart(2, '0');
@@ -37,13 +42,13 @@ export function cardMeta(card: Card, wallet = false): { label: string; value: st
     return { label: 'Carte', value: `•••• ${lastFour(card.maskedPan)}` };
   }
   if (card.productType === 'PREPAID') {
-    return { label: 'Solde', value: formatAmountMad(card.balanceMinor ?? 0) };
+    return { label: 'Solde', value: amountOrDash(card.balanceMinor) };
   }
   if (card.productType === 'VIRTUAL') {
     if (card.singleUse && card.used) {
       return { label: 'Utilisée', value: card.validUntil ? formatDate(card.validUntil, 'short') : '—' };
     }
-    return { label: 'Plafond', value: formatAmountMad(card.maxAmountMinor ?? 0) };
+    return { label: 'Plafond', value: amountOrDash(card.maxAmountMinor) };
   }
   return { label: 'Expire', value: `${pad(card.expiryMonth)}/${pad(card.expiryYear % 100)}` };
 }

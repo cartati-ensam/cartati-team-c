@@ -1,4 +1,4 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, HostListener, OnInit, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { IonContent, IonRefresher, IonRefresherContent } from '@ionic/angular/standalone';
 import { CurrentUser } from '../../../core/auth/current-user';
@@ -32,7 +32,20 @@ export class HomeComponent implements OnInit {
 
   ngOnInit(): void {
     this.user.load();
-    this.store.load().subscribe({ next: () => this.loadSide(), error: () => undefined });
+    this.reload();
+  }
+
+  /** Back on the app after paying in another tab or app: the balance has changed meanwhile. */
+  @HostListener('document:visibilitychange')
+  protected onVisible(): void {
+    if (document.visibilityState === 'visible' && !this.store.loading()) {
+      this.reload();
+    }
+  }
+
+  /** Always asks the bank again: a payment made elsewhere changes the balance. The old values stay until the answer. */
+  private reload(): void {
+    this.store.load(true).subscribe({ next: () => this.loadSide(), error: () => undefined });
   }
 
   protected units(minor: number): string {
