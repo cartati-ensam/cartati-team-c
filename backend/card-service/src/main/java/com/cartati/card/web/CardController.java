@@ -36,6 +36,7 @@ import com.cartati.card.service.CallerIdentity;
 import com.cartati.card.service.CardControlService;
 import com.cartati.card.service.CardDetailsService;
 import com.cartati.card.service.CardService;
+import com.cartati.card.service.CardViews;
 import com.cartati.card.service.PrepaidClosureService;
 import com.cartati.card.service.VirtualCardService;
 import com.cartati.card.service.WalletService;
@@ -55,11 +56,13 @@ public class CardController {
     private final WalletService wallet;
     private final PrepaidClosureService prepaidClosure;
     private final CardDetailsService details;
+    private final CardViews views;
 
     @SuppressWarnings("java:S107")
     public CardController(CardService cards, CardControlService control, VirtualCardService virtualCards,
                           LimitsProperties limitsProperties, WalletService wallet,
-                          PrepaidClosureService prepaidClosure, CardDetailsService details) {
+                          PrepaidClosureService prepaidClosure, CardDetailsService details,
+                          CardViews views) {
         this.cards = cards;
         this.control = control;
         this.virtualCards = virtualCards;
@@ -67,6 +70,7 @@ public class CardController {
         this.wallet = wallet;
         this.prepaidClosure = prepaidClosure;
         this.details = details;
+        this.views = views;
     }
 
     /**
@@ -106,7 +110,7 @@ public class CardController {
     public CardResponse get(@PathVariable UUID id,
             @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
-        return CardResponse.from(cards.get(id, Caller.from(userId, roles)));
+        return views.of(cards.get(id, Caller.from(userId, roles)));
     }
 
     /** Temporary block by the holder (lost card, doubt). Can be undone with /unblock. */
@@ -115,7 +119,7 @@ public class CardController {
             @Valid @RequestBody(required = false) StatusChangeRequest request,
             @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
-        return CardResponse.from(control.changeStatus(id, CardStatus.BLOCKED, reason(request),
+        return views.of(control.changeStatus(id, CardStatus.BLOCKED, reason(request),
                 Caller.from(userId, roles)));
     }
 
@@ -124,7 +128,7 @@ public class CardController {
             @Valid @RequestBody(required = false) StatusChangeRequest request,
             @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
-        return CardResponse.from(control.changeStatus(id, CardStatus.ACTIVE, reason(request),
+        return views.of(control.changeStatus(id, CardStatus.ACTIVE, reason(request),
                 Caller.from(userId, roles)));
     }
 
@@ -134,7 +138,7 @@ public class CardController {
             @Valid @RequestBody(required = false) StatusChangeRequest request,
             @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
-        return CardResponse.from(control.changeStatus(id, CardStatus.OPPOSED, reason(request),
+        return views.of(control.changeStatus(id, CardStatus.OPPOSED, reason(request),
                 Caller.from(userId, roles)));
     }
 

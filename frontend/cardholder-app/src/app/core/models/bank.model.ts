@@ -18,16 +18,16 @@ export interface Card {
   status: CardStatus;
   accountId: string;
   createdAt: string;
-  /** Display fields, not in CardResponse yet. */
+  /** Display field, not in CardResponse. */
   holderName?: string;
-  /** VIRTUAL: validity (CRD-03). */
+  /** VIRTUAL: its rules, sent by card-service for virtual cards only. */
   validUntil?: string;
   singleUse?: boolean;
   used?: boolean;
   maxAmountMinor?: number;
   /** VIRTUAL locked to one merchant: the merchant code (merchantId), absent when the card works everywhere. */
   merchantId?: string;
-  /** PREPAID: balance and identification level (ISS-02). */
+  /** PREPAID: available balance, added by ClientStore from the account (ISS-02), and identification level. */
   balanceMinor?: number;
   maxBalanceMinor?: number;
   kycLevel?: 'ANONYME' | 'VERIFIE';

@@ -7,7 +7,7 @@ import { errorMessage } from '../../data/missing-endpoint';
 
 /**
  * What every cardholder screen shares: the holder, their accounts and cards.
- * Loaded once, refreshed by pull-to-refresh (C-01) and patched after each card action.
+ * Loaded once, refreshed each time the home screen (C-01) is shown and patched after each card action.
  */
 @Injectable({ providedIn: 'root' })
 export class ClientStore {
@@ -16,7 +16,15 @@ export class ClientStore {
 
   readonly holder = signal<Cardholder | null>(null);
   readonly accounts = signal<Account[] | null>(null);
-  readonly cards = signal<Card[] | null>(null);
+  private readonly rawCards = signal<Card[] | null>(null);
+  /** card-service does not know the money: the balance of a prepaid card is the one of its account (issuer-service). */
+  readonly cards = computed(() => {
+    const accounts = this.accounts();
+    return this.rawCards()?.map((card) => {
+      const account = card.productType === 'PREPAID' ? accounts?.find((a) => a.id === card.accountId) : undefined;
+      return account ? { ...card, balanceMinor: account.balanceMinor - account.reservedMinor } : card;
+    }) ?? null;
+  });
   readonly error = signal<string | null>(null);
   readonly accountsError = signal<string | null>(null);
   readonly loading = signal(false);
@@ -36,12 +44,12 @@ export class ClientStore {
         this.loadedFor = null;
         this.holder.set(null);
         this.accounts.set(null);
-        this.cards.set(null);
+        this.rawCards.set(null);
       }
     }, { allowSignalWrites: true });
   }
 
-  /** Loads once per session; force = pull-to-refresh. */
+  /** Loads once per session; force = read again (home screen, pull-to-refresh). */
   load(force = false): Observable<void> {
     const userId = this.auth.session()?.userId ?? null;
     if (!userId) {
@@ -69,7 +77,7 @@ export class ClientStore {
       })),
       tap({
         next: ({ cards, accounts }) => {
-          this.cards.set(cards);
+          this.rawCards.set(cards);
           this.accounts.set(accounts);
           this.loading.set(false);
         },
@@ -89,11 +97,11 @@ export class ClientStore {
   }
 
   patchCard(card: Card): void {
-    this.cards.update((list) => list ? list.map((c) => (c.id === card.id ? card : c)) : list);
+    this.rawCards.update((list) => list ? list.map((c) => (c.id === card.id ? card : c)) : list);
   }
 
   addCard(card: Card): void {
-    this.cards.update((list) => [...(list ?? []), card]);
+    this.rawCards.update((list) => [...(list ?? []), card]);
   }
 
   patchAccount(account: Account): void {

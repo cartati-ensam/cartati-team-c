@@ -28,7 +28,7 @@ public class VirtualCardRefusedException extends BusinessException {
 
     public static VirtualCardRefusedException amountAboveDailyLimit(long dailyLimitMinor) {
         return new VirtualCardRefusedException("VALIDATION_ERROR", HttpStatus.BAD_REQUEST,
-                "Montant maximum au-dessus du plafond journalier de la carte (" + dailyLimitMinor + " centimes)");
+                "Montant maximum au-dessus du plafond journalier de la carte (" + Amounts.mad(dailyLimitMinor) + ")");
     }
 
     public static VirtualCardRefusedException parentIsVirtual() {

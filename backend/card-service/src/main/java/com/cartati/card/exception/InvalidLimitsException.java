@@ -19,6 +19,6 @@ public class InvalidLimitsException extends BusinessException {
 
     public static InvalidLimitsException outOfBounds(String which, long minMinor, long maxMinor) {
         return new InvalidLimitsException("VALIDATION_ERROR",
-                "Plafond " + which + " hors bornes : entre " + minMinor + " et " + maxMinor + " centimes");
+                "Plafond " + which + " hors bornes : entre " + Amounts.mad(minMinor) + " et " + Amounts.mad(maxMinor));
     }
 }

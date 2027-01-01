@@ -10,6 +10,7 @@ import {
   VirtualCardReveal, WalletQr
 } from '../../core/models/bank.model';
 import { BackendAccount, BackendCardholder, toAccount, toCardholder } from './account-mapper';
+import { MerchantNames } from './merchant-names';
 import { WALLET_QR_PREFIX, WalletKeys, cryptogram, newDeviceId } from './wallet-keys';
 import {
   BackendOperation, BackendOperationDetail, BackendPage, FILTER_TO_TYPE, splitOperationId, toOperation, toOperationPage
@@ -122,6 +123,7 @@ export abstract class ClientApi {
 export class HttpClientApi extends ClientApi {
   private readonly http = inject(HttpClient);
   private readonly walletKeys = inject(WalletKeys);
+  private readonly merchants = inject(MerchantNames);
   private readonly base = `${environment.gatewayBaseUrl}/api`;
 
   /** card-service does not say which cards are in a wallet: this phone knows the ones it added (CFL-133). */
@@ -211,7 +213,7 @@ export class HttpClientApi extends ClientApi {
     if (type) params = params.set('type', type);
     if (query.cardId) params = params.set('cardId', query.cardId);
     return this.http.get<BackendPage<BackendOperation>>(`${this.base}/cardholders/${holderId}/operations`, { params })
-      .pipe(map(toOperationPage));
+      .pipe(map(toOperationPage), switchMap((p) => this.merchants.fill(p.content).pipe(map((content) => ({ ...p, content })))));
   }
 
   /** Exists (CFL-77): GET /api/operations/{operationId}?type=, with the other lines of the same payment. */
@@ -219,12 +221,12 @@ export class HttpClientApi extends ClientApi {
     const { operationId, type } = splitOperationId(id);
     const params = type ? new HttpParams().set('type', type) : undefined;
     return this.http.get<BackendOperationDetail>(`${this.base}/operations/${operationId}`, { params })
-      .pipe(map((d) => toOperation(d.operation, d.related)));
+      .pipe(map((d) => toOperation(d.operation, d.related)), switchMap((op) => this.merchants.fill([op])), map(([op]) => op));
   }
 
   /**
    * Exists (CFL-84): GET /api/issuer/otp/pending. 200 = the newest code waiting for this holder, 204 = nothing
-   * pending. The issuer only knows the merchant's id, so it is shown as the merchant, like in the operations list.
+   * pending. The issuer only knows the merchant's id: the shop name comes from acquirer-service, like in the history.
    */
   pendingOtp(): Observable<OtpChallenge | null> {
     return this.http.get<PendingOtpResponse>(`${this.base}/issuer/otp/pending`, { observe: 'response' })
@@ -235,7 +237,7 @@ export class HttpClientApi extends ClientApi {
         amountMinor: res.body.amountMinor,
         maskedPan: res.body.maskedPan,
         expiresAt: res.body.expiresAt
-      }));
+      }), switchMap((otp) => otp ? this.merchants.fill([otp]).pipe(map(([o]) => o)) : of(null)));
   }
 
   /**

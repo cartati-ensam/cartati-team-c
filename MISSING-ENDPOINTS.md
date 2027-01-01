@@ -22,7 +22,8 @@ Endpoints already wired (they exist today):
 
 - `GET /api/issuer/accounts/{accountId}` (issuer-service, ISS-02: balance of each account)
 - `GET /api/issuer/cards/{cardId}/usage` (issuer-service, ISS-05 / CFL-156: spent today / this month, shown with the limits; hidden while the issuer does not know a new card)
-- `GET /api/issuer/otp/pending` (issuer-service, ISS-06 / CFL-84: 200 with the code, 204 when nothing is pending; the merchant is shown by its id, the issuer has no name)
+- `GET /api/issuer/otp/pending` (issuer-service, ISS-06 / CFL-84: 200 with the code, 204 when nothing is pending; the issuer only knows the merchant id)
+- `GET /api/acquirer/merchants/{merchantId}/name` (acquirer-service, P2 Mohamed: the shop name shown in the history and next to the OTP code)
 - `GET /api/users/stats`, `GET /api/users?q&role&status&page&size` (server-side filters), `PATCH /api/users/{id}/unblock`, `POST /api/users/{id}/reset-password` (user-service, USR-02/03/04 / CFL-154)
 
 - `POST /api/auth/login`, `POST /api/auth/change-password`, `GET /api/users/me` (user-service)

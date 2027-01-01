@@ -71,7 +71,7 @@ function signed(op: BackendOperation): number {
 
 function label(op: BackendOperation): string {
   if (op.type === 'TOPUP') return 'Recharge prépayée';
-  // the event carries no merchant name yet: the merchant id is shown (decided for CFL-77)
+  // the event carries the merchant id only: HttpClientApi replaces it with the shop name (MerchantNames)
   return op.merchantId ?? 'Commerçant';
 }
 

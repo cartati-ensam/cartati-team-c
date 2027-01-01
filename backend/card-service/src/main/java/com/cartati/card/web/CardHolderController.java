@@ -31,6 +31,7 @@ import com.cartati.card.service.CardDetailsService;
 import com.cartati.card.service.CardHolderService;
 import com.cartati.card.service.CardOperationService;
 import com.cartati.card.service.CardService;
+import com.cartati.card.service.CardViews;
 
 import jakarta.validation.Valid;
 
@@ -42,13 +43,15 @@ public class CardHolderController {
     private final CardService cards;
     private final CardOperationService operations;
     private final CardDetailsService details;
+    private final CardViews views;
 
     public CardHolderController(CardHolderService holders, CardService cards, CardOperationService operations,
-                                CardDetailsService details) {
+                                CardDetailsService details, CardViews views) {
         this.holders = holders;
         this.cards = cards;
         this.operations = operations;
         this.details = details;
+        this.views = views;
     }
 
     /**
@@ -135,7 +138,7 @@ public class CardHolderController {
     public List<CardResponse> cards(@PathVariable UUID id,
             @RequestHeader(name = Caller.USER_ID_HEADER, required = false) String userId,
             @RequestHeader(name = Caller.ROLES_HEADER, required = false) String roles) {
-        return cards.listForHolder(id, Caller.from(userId, roles)).stream().map(CardResponse::from).toList();
+        return views.of(cards.listForHolder(id, Caller.from(userId, roles)));
     }
 
     /**
